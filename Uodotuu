@@ -1,0 +1,1757 @@
+local SRC = [==[
+local __env = (getgenv and getgenv()) or _G
+if __env.UE and __env.UE.Library then pcall(function() __env.UE.Library:Unload() end) end
+local Library, ThemeManager, SaveManager = (function()
+local function showErr(msg)
+	msg = tostring(msg)
+	warn("[GGHUB] " .. msg)
+	pcall(function() if setclipboard then setclipboard(msg) end end)
+	pcall(function()
+		local g = Instance.new("ScreenGui")
+		g.Name = "UEError"
+		g.ResetOnSpawn = false
+		g.DisplayOrder = 2000
+		local parented = false
+		for _, f in ipairs({ function() return gethui and gethui() end, function() return game:GetService("CoreGui") end,
+			function() return game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui") end }) do
+			if not parented then
+				pcall(function()
+					local par = f()
+					if par then g.Parent = par parented = g.Parent ~= nil end
+				end)
+			end
+		end
+		local t = Instance.new("TextBox")
+		t.Size = UDim2.new(1, -20, 0, 160)
+		t.Position = UDim2.fromOffset(10, 10)
+		t.BackgroundColor3 = Color3.fromRGB(20, 0, 0)
+		t.TextColor3 = Color3.fromRGB(255, 120, 120)
+		t.TextWrapped = true
+		t.TextXAlignment = Enum.TextXAlignment.Left
+		t.TextYAlignment = Enum.TextYAlignment.Top
+		t.TextSize = 13
+		t.Font = Enum.Font.Code
+		t.ClearTextOnFocus = false
+		t.TextEditable = false
+		t.Text = "[GG HUB BETA V3] error al crear la GUI (copiado al portapapeles):\n" .. msg
+		t.Parent = g
+	end)
+end
+local function BuildUE()
+	local Players = game:GetService("Players")
+	local UIS = game:GetService("UserInputService")
+	local CoreGui = game:GetService("CoreGui")
+
+	local FONT = Enum.Font.Code
+	local TSZ = 16
+	local C = {
+		bg = Color3.fromRGB(10, 10, 10),
+		panel = Color3.fromRGB(14, 14, 14),
+		row = Color3.fromRGB(22, 22, 22),
+		border = Color3.fromRGB(58, 58, 58),
+		hi = Color3.fromRGB(215, 215, 215),
+		text = Color3.fromRGB(232, 232, 232),
+		dim = Color3.fromRGB(150, 150, 150),
+		red = Color3.fromRGB(235, 45, 45),
+	}
+	local Library = {
+		Options = {}, Toggles = {}, Signals = {}, Accent = Color3.fromRGB(255, 255, 255),
+		Unloaded = false, ForceCheckbox = false, ShowToggleFrameInKeybinds = true,
+		KeyPickers = {}, Scrolls = {}, AccentObjs = {}, UnloadCbs = {}, ToggleKeybind = nil,
+		FloatButton = nil, FloatLock = false, PanicHidden = false,
+	}
+
+	local function new(class, props, parent)
+		local i = Instance.new(class)
+		for k, v in pairs(props or {}) do i[k] = v end
+		if parent then i.Parent = parent end
+		return i
+	end
+	local function connect(sig, fn)
+		local c = sig:Connect(fn)
+		table.insert(Library.Signals, c)
+		return c
+	end
+	local function safe(fn, ...)
+		if type(fn) == "function" then
+			local ok, e = pcall(fn, ...)
+			if not ok then warn("[GGHUB] " .. tostring(e)) end
+		end
+	end
+	local function border(inst, col, th)
+		return new("UIStroke", { Color = col or C.border, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, inst)
+	end
+	local function txt(parent, props)
+		local l = new("TextLabel", { BackgroundTransparency = 1, Font = FONT, TextSize = TSZ, TextColor3 = C.text,
+			TextXAlignment = Enum.TextXAlignment.Left, BorderSizePixel = 0, Text = "" }, nil)
+		for k, v in pairs(props or {}) do l[k] = v end
+		l.Parent = parent
+		return l
+	end
+	local function accent(inst, prop)
+		table.insert(Library.AccentObjs, { inst, prop })
+		inst[prop] = Library.Accent
+	end
+	function Library:SetAccent(c)
+		Library.Accent = c
+		for _, e in ipairs(Library.AccentObjs) do
+			pcall(function() e[1][e[2]] = c end)
+		end
+	end
+	local function setScrolls(v)
+		for _, s in ipairs(Library.Scrolls) do pcall(function() s.ScrollingEnabled = v end) end
+	end
+	local function isPress(i)
+		return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+	end
+	local function isMove(i)
+		return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
+	end
+	local function dragArea(frame, fn)
+		local active = false
+		connect(frame.InputBegan, function(i)
+			if isPress(i) then
+				active = true
+				setScrolls(false)
+				fn(i.Position.X, i.Position.Y)
+				local c
+				c = i.Changed:Connect(function()
+					if i.UserInputState == Enum.UserInputState.End then
+						active = false
+						setScrolls(true)
+						c:Disconnect()
+					end
+				end)
+			end
+		end)
+		connect(UIS.InputChanged, function(i)
+			if active and isMove(i) then fn(i.Position.X, i.Position.Y) end
+		end)
+	end
+	local function dragWindow(handle, target, lockRef)
+		local st = { moved = false }
+		local dragging, start, startPos = false, nil, nil
+		connect(handle.InputBegan, function(i)
+			if lockRef and lockRef() then return end
+			if isPress(i) then
+				dragging, st.moved = true, false
+				start, startPos = i.Position, target.Position
+				local c
+				c = i.Changed:Connect(function()
+					if i.UserInputState == Enum.UserInputState.End then
+						dragging = false
+						c:Disconnect()
+					end
+				end)
+			end
+		end)
+		connect(UIS.InputChanged, function(i)
+			if dragging and isMove(i) then
+				local d = i.Position - start
+				if d.Magnitude > 6 then st.moved = true end
+				if st.moved then
+					target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+				end
+			end
+		end)
+		return st
+	end
+
+	local gui = new("ScreenGui", { Name = "UEMenu", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 1000, IgnoreGuiInset = true })
+	pcall(function() if syn and syn.protect_gui then syn.protect_gui(gui) end end)
+	do
+		local tries = {
+			function() return gethui and gethui() end,
+			function() return CoreGui end,
+			function() return Players.LocalPlayer:WaitForChild("PlayerGui", 10) end,
+		}
+		for _, f in ipairs(tries) do
+			if gui.Parent == nil then
+				pcall(function()
+					local par = f()
+					if par then gui.Parent = par end
+				end)
+			end
+		end
+	end
+	Library.Gui = gui
+
+	local notifHolder = new("Frame", { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(260, 0),
+		AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, gui)
+	new("UIListLayout", { Padding = UDim.new(0, 4), HorizontalAlignment = Enum.HorizontalAlignment.Right, SortOrder = Enum.SortOrder.LayoutOrder }, notifHolder)
+	function Library:Notify(a, b)
+		local text, time = a, b
+		if type(a) == "table" then
+			text = (a.Title and (a.Title .. "\n") or "") .. tostring(a.Description or a.Text or "")
+			time = a.Time
+		end
+		local f = new("Frame", { Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY, BackgroundColor3 = C.bg, BorderSizePixel = 0 }, notifHolder)
+		border(f, Library.Accent)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) }, f)
+		local l = txt(f, { Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY, Text = tostring(text), TextWrapped = true, TextSize = 16 })
+		new("UISizeConstraint", { MaxSize = Vector2.new(240, 400) }, l)
+		task.delay(tonumber(time) or 4, function() pcall(function() f:Destroy() end) end)
+	end
+
+	local kbf = new("Frame", { Name = "Keybinds", Position = UDim2.fromOffset(10, 220), Size = UDim2.fromOffset(170, 0), AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = C.bg, BorderSizePixel = 0, Visible = false }, gui)
+	border(kbf, C.hi)
+	local kbTitle = txt(kbf, { Size = UDim2.new(1, 0, 0, 20), Text = "Keybinds", TextXAlignment = Enum.TextXAlignment.Center, Active = true })
+	local kbList = new("Frame", { Position = UDim2.fromOffset(0, 20), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, kbf)
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, kbList)
+	new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingBottom = UDim.new(0, 4) }, kbList)
+	dragWindow(kbTitle, kbf)
+	Library.KeybindFrame = kbf
+	function Library:UpdateKeybinds()
+		for _, c in ipairs(kbList:GetChildren()) do
+			if c:IsA("TextLabel") then c:Destroy() end
+		end
+		local n = 0
+		for _, K in ipairs(Library.KeyPickers) do
+			if not K.NoUI and K.Value ~= "None" then
+				n = n + 1
+				txt(kbList, { Size = UDim2.new(1, 0, 0, 16), LayoutOrder = n, TextSize = 16,
+					Text = "[" .. K.Value .. "] " .. K.Text .. " (" .. K.Mode .. ")", TextColor3 = K.Toggled and C.text or C.dim })
+			end
+		end
+	end
+
+	local function keyName(i)
+		if i.UserInputType == Enum.UserInputType.Keyboard then return i.KeyCode.Name end
+		if i.UserInputType == Enum.UserInputType.MouseButton2 then return "MB2" end
+		if i.UserInputType == Enum.UserInputType.MouseButton3 then return "MB3" end
+		return nil
+	end
+	connect(UIS.InputBegan, function(input, gp)
+		for _, K in ipairs(Library.KeyPickers) do
+			if K.Binding then
+				local n = keyName(input)
+				if n then
+					if n == "Escape" then n = "None" end
+					K.Binding = false
+					K:SetValue(n)
+				end
+				return
+			end
+		end
+		if UIS:GetFocusedTextBox() then return end
+		local n = keyName(input)
+		if not n then return end
+		if input.UserInputType ~= Enum.UserInputType.Keyboard and gp then return end
+		if Library.ToggleKeybind and Library.ToggleKeybind.Value == n then
+			Library:Toggle()
+			return
+		end
+		for _, K in ipairs(Library.KeyPickers) do
+			if K ~= Library.ToggleKeybind and K.Value == n then K:Press(true) end
+		end
+	end)
+	connect(UIS.InputEnded, function(input)
+		local n = keyName(input)
+		if not n then return end
+		for _, K in ipairs(Library.KeyPickers) do
+			if K ~= Library.ToggleKeybind and K.Value == n and K.Mode == "Hold" then K:Press(false) end
+		end
+	end)
+
+	local DIG = { One = "1", Two = "2", Three = "3", Four = "4", Five = "5", Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0" }
+	local function disp(v)
+		if v == "None" then return "-" end
+		return DIG[v] or v
+	end
+	local function addKeyPicker(owner, extras, idx, info)
+		info = info or {}
+		local K = { Type = "KeyPicker", Value = info.Default or "None", Mode = info.Mode or "Toggle", Text = info.Text or idx, Callback = info.Callback,
+			ChangedCallback = info.ChangedCallback, Toggled = false, Changed = {}, NoUI = info.NoUI, Binding = false }
+		if info.SyncToggleState and owner.Type == "Toggle" then
+			K.Sync = owner
+			owner.KeyPicker = K
+		end
+		local b = new("TextButton", { Size = UDim2.fromOffset(0, 22), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.row, AutoButtonColor = false,
+			Font = FONT, TextSize = 14, TextColor3 = C.text, Text = disp(K.Value), BorderSizePixel = 0 }, extras)
+		new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, b)
+		border(b)
+		function K:SetValue(v)
+			if type(v) == "table" then
+				K.Value = tostring(v[1] or "None")
+				K.Mode = v[2] or K.Mode
+			else
+				K.Value = tostring(v or "None")
+			end
+			b.Text = disp(K.Value)
+			Library:UpdateKeybinds()
+			safe(K.ChangedCallback, K.Value)
+			for _, f in ipairs(K.Changed) do safe(f, K.Value) end
+		end
+		function K:OnChanged(f) table.insert(K.Changed, f) end
+		function K:GetState() return K.Toggled end
+		function K:Press(down)
+			local state = K.Toggled
+			if K.Mode == "Toggle" then
+				if not down then return end
+				state = not K.Toggled
+			elseif K.Mode == "Hold" then
+				state = down
+			else
+				state = true
+			end
+			K.Toggled = state
+			if K.Sync then K.Sync:SetValue(state) else safe(K.Callback, state) end
+			Library:UpdateKeybinds()
+		end
+		local function cycleMode()
+			K.Mode = (K.Mode == "Toggle") and "Hold" or ((K.Mode == "Hold") and "Always" or "Toggle")
+			if K.Mode == "Always" then K:Press(true) end
+			Library:UpdateKeybinds()
+			Library:Notify(K.Text .. " modo: " .. K.Mode, 2)
+		end
+		local downAt, longDone = 0, false
+		b.MouseButton1Down:Connect(function()
+			downAt = os.clock()
+			longDone = false
+			task.delay(0.5, function()
+				if downAt ~= 0 and os.clock() - downAt >= 0.45 and not longDone then
+					longDone = true
+					K.Binding = false
+					b.Text = disp(K.Value)
+					cycleMode()
+				end
+			end)
+		end)
+		b.MouseButton1Click:Connect(function()
+			downAt = 0
+			if longDone then return end
+			if K.Binding then
+				K.Binding = false
+				b.Text = disp(K.Value)
+				return
+			end
+			K.Binding = true
+			b.Text = "..."
+		end)
+		b.MouseButton2Click:Connect(cycleMode)
+		table.insert(Library.KeyPickers, K)
+		Library.Options[idx] = K
+		Library:UpdateKeybinds()
+		return K
+	end
+
+	local openPicker = nil
+	local function addColorPicker(owner, extras, idx, info)
+		info = info or {}
+		local P = { Type = "ColorPicker", Value = info.Default or Color3.new(1, 1, 1), Transparency = info.Transparency or 0, Callback = info.Callback, Changed = {} }
+		local sw = new("TextButton", { Size = UDim2.fromOffset(36, 22), Text = "", BackgroundColor3 = P.Value, AutoButtonColor = false, BorderSizePixel = 0 }, extras)
+		border(sw)
+		local panel, bars = nil, {}
+		local function refresh()
+			sw.BackgroundColor3 = P.Value
+			if panel then
+				local ch = { P.Value.R, P.Value.G, P.Value.B }
+				for k = 1, 3 do
+					bars[k].fill.Size = UDim2.fromScale(ch[k], 1)
+					bars[k].lbl.Text = ({ "R", "G", "B" })[k] .. ": " .. math.floor(ch[k] * 255 + 0.5)
+				end
+				panel.prev.BackgroundColor3 = P.Value
+			end
+		end
+		function P:SetValue(v)
+			if typeof(v) == "table" then
+				P.Value = Color3.fromHSV(v[1] or 0, v[2] or 0, v[3] or 1)
+				if v[4] then P.Transparency = v[4] end
+			elseif typeof(v) == "Color3" then
+				P.Value = v
+			end
+			refresh()
+			safe(P.Callback, P.Value)
+			for _, f in ipairs(P.Changed) do safe(f, P.Value) end
+		end
+		function P:SetValueRGB(c) P:SetValue(c) end
+		function P:OnChanged(f) table.insert(P.Changed, f) end
+		local function build()
+			local f = new("Frame", { Size = UDim2.fromOffset(190, 112), BackgroundColor3 = C.bg, BorderSizePixel = 0, Visible = false }, gui)
+			border(f, C.hi)
+			txt(f, { Position = UDim2.fromOffset(6, 2), Size = UDim2.new(1, -40, 0, 18), Text = info.Title or "Color" })
+			f.prev = new("Frame", { Position = UDim2.new(1, -30, 0, 4), Size = UDim2.fromOffset(22, 12), BackgroundColor3 = P.Value, BorderSizePixel = 0 }, f)
+			border(f.prev)
+			local cols = { Color3.fromRGB(230, 60, 60), Color3.fromRGB(70, 210, 90), Color3.fromRGB(70, 120, 240) }
+			for k = 1, 3 do
+				local bar = new("Frame", { Position = UDim2.fromOffset(6, 24 + (k - 1) * 26), Size = UDim2.new(1, -12, 0, 22), BackgroundColor3 = C.row, BorderSizePixel = 0 }, f)
+				border(bar)
+				local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = cols[k], BackgroundTransparency = 0.45, BorderSizePixel = 0 }, bar)
+				local lbl = txt(bar, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 16 })
+				bars[k] = { fill = fill, lbl = lbl }
+				dragArea(bar, function(x)
+					local pct = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+					local c = { P.Value.R, P.Value.G, P.Value.B }
+					c[k] = pct
+					P:SetValue(Color3.new(c[1], c[2], c[3]))
+				end)
+			end
+			return f
+		end
+		sw.MouseButton1Click:Connect(function()
+			if openPicker and openPicker ~= panel and openPicker.Parent then openPicker.Visible = false end
+			if not panel then
+				panel = build()
+				refresh()
+			end
+			if panel.Visible then
+				panel.Visible = false
+				return
+			end
+			local vp = gui.AbsoluteSize
+			local x = math.clamp(sw.AbsolutePosition.X - 150, 4, math.max(vp.X - 176, 4))
+			local y = math.clamp(sw.AbsolutePosition.Y + 18, 4, math.max(vp.Y - 114, 4))
+			panel.Position = UDim2.fromOffset(x, y)
+			panel.Visible = true
+			openPicker = panel
+			refresh()
+		end)
+		Library.Options[idx] = P
+		return P
+	end
+
+	local function addons(owner, extras)
+		function owner:AddKeyPicker(idx, info) addKeyPicker(owner, extras, idx, info) return owner end
+		function owner:AddColorPicker(idx, info) addColorPicker(owner, extras, idx, info) return owner end
+	end
+	local function makeExtras(r)
+		local e = new("Frame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1 }, r)
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Right,
+			VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, e)
+		return e
+	end
+
+	local function round(v, r)
+		local m = 10 ^ (r or 0)
+		return math.floor(v * m + 0.5) / m
+	end
+	local function attach(G, holder)
+		local order = 0
+		local rows = {}
+		local function row(h, labelText)
+			order = order + 1
+			local r = new("Frame", { Size = UDim2.new(1, 0, 0, h), BackgroundTransparency = 1, LayoutOrder = order }, holder)
+			rows[#rows + 1] = { Frame = r, Label = tostring(labelText or "") }
+			return r
+		end
+		function G:FilterRows(q)
+			q = string.lower(tostring(q or ""))
+			for _, item in ipairs(rows) do
+				if q == "" or item.Label == "" then
+					item.Frame.Visible = true
+				else
+					item.Frame.Visible = string.find(string.lower(item.Label), q, 1, true) ~= nil
+				end
+			end
+		end
+
+		function G:AddLabel(text, wrap)
+			local r = row(22, text)
+			local l = txt(r, { Size = UDim2.new(1, 0, 1, 0), TextColor3 = C.dim, Text = tostring(text), TextWrapped = wrap and true or false })
+			if wrap then
+				r.AutomaticSize = Enum.AutomaticSize.Y
+				l.AutomaticSize = Enum.AutomaticSize.Y
+				l.Size = UDim2.new(1, 0, 0, 20)
+				l.TextYAlignment = Enum.TextYAlignment.Top
+			end
+			local L = { Type = "Label" }
+			function L:SetText(t) l.Text = tostring(t) end
+			addons(L, makeExtras(r))
+			return L
+		end
+
+		function G:AddDivider()
+			local r = row(8, "")
+			new("Frame", { Position = UDim2.fromOffset(0, 4), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.border, BorderSizePixel = 0 }, r)
+		end
+
+		function G:AddButton(a, b)
+			local info = type(a) == "table" and a or { Text = a, Func = b }
+			local r = row(32, info.Text)
+			local btn = new("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = C.row, Text = tostring(info.Text or "Button"), Font = FONT,
+				TextSize = TSZ, TextColor3 = C.text, AutoButtonColor = false, BorderSizePixel = 0 }, r)
+			border(btn)
+			btn.MouseEnter:Connect(function() btn.BackgroundColor3 = Color3.fromRGB(45, 45, 45) end)
+			btn.MouseLeave:Connect(function() btn.BackgroundColor3 = C.row end)
+			btn.MouseButton1Click:Connect(function() safe(info.Func or info.Callback) end)
+			local B = { Type = "Button" }
+			function B:SetText(t) btn.Text = tostring(t) end
+			return B
+		end
+
+		function G:AddToggle(idx, info)
+			info = info or {}
+			local T = { Type = "Toggle", Value = info.Default and true or false, Callback = info.Callback, Changed = {} }
+			local baseText = tostring(info.Text or idx)
+			local r = row(26, baseText .. " " .. idx)
+			local btn = new("TextButton", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, r)
+			local box = new("Frame", { Position = UDim2.fromOffset(0, 3), Size = UDim2.fromOffset(20, 20), BackgroundColor3 = C.row, BorderSizePixel = 0 }, r)
+			border(box, Color3.fromRGB(85, 85, 85))
+			local fill = new("Frame", { Position = UDim2.fromOffset(1, 1), Size = UDim2.new(1, -2, 1, -2), BorderSizePixel = 0, Visible = T.Value }, box)
+			accent(fill, "BackgroundColor3")
+			local lbl = txt(r, { Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -90, 1, 0), Text = baseText,
+				TextColor3 = T.Value and C.text or C.dim, TextTruncate = Enum.TextTruncate.AtEnd })
+			local stateLbl = txt(r, { Position = UDim2.new(1, -124, 0, 0), Size = UDim2.fromOffset(42, 26), Text = T.Value and "ON" or "OFF",
+				TextColor3 = T.Value and Color3.fromRGB(90, 235, 130) or C.dim, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Right })
+			function T:SetValue(v)
+				v = v and true or false
+				if T.Value == v then return end
+				T.Value = v
+				fill.Visible = v
+				lbl.TextColor3 = v and C.text or C.dim
+				stateLbl.Text = v and "ON" or "OFF"
+				stateLbl.TextColor3 = v and Color3.fromRGB(90, 235, 130) or C.dim
+				if T.KeyPicker then
+					T.KeyPicker.Toggled = v
+					Library:UpdateKeybinds()
+				end
+				safe(T.Callback, v)
+				for _, f in ipairs(T.Changed) do safe(f, v) end
+			end
+			function T:OnChanged(f) table.insert(T.Changed, f) end
+			btn.MouseButton1Click:Connect(function() T:SetValue(not T.Value) end)
+			addons(T, makeExtras(r))
+			Library.Toggles[idx] = T
+			if T.Value then task.defer(function() safe(T.Callback, true) end) end
+			return T
+		end
+
+		function G:AddInput(idx, info)
+			info = info or {}
+			local I = { Type = "Input", Value = tostring(info.Default or ""), Callback = info.Callback, Changed = {} }
+			local hasLabel = info.Text ~= nil
+			local r = row(hasLabel and 48 or 28, tostring(info.Text or idx))
+			if hasLabel then txt(r, { Size = UDim2.new(1, 0, 0, 18), Text = tostring(info.Text), TextColor3 = C.hi, TextSize = 14 }) end
+			local tb = new("TextBox", { Position = UDim2.fromOffset(0, hasLabel and 20 or 0), Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.row,
+				Text = I.Value, PlaceholderText = tostring(info.Placeholder or ""), PlaceholderColor3 = C.dim, TextColor3 = C.text, Font = FONT,
+				TextSize = 14, ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left, BorderSizePixel = 0 }, r)
+			new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }, tb)
+			border(tb)
+			function I:SetValue(v)
+				v = tostring(v or "")
+				I.Value = v
+				if tb.Text ~= v then tb.Text = v end
+				safe(I.Callback, v)
+				for _, f in ipairs(I.Changed) do safe(f, v) end
+			end
+			function I:OnChanged(f) table.insert(I.Changed, f) end
+			tb.FocusLost:Connect(function() I:SetValue(tb.Text) end)
+			Library.Options[idx] = I
+			return I
+		end
+
+		local pendingRow = nil
+		function G:AddSlider(idx, info)
+			info = info or {}
+			local S = { Type = "Slider", Min = info.Min or 0, Max = info.Max or 100, Rounding = info.Rounding or 0, Suffix = info.Suffix or "",
+				Prefix = info.Prefix or "", Text = info.Text or idx, Callback = info.Callback, Changed = {} }
+			S.Value = math.clamp(info.Default or S.Min, S.Min, S.Max)
+			local r, bpos, bsize = nil, UDim2.new(), UDim2.new(1, 0, 1, 0)
+			if info.SameRow and pendingRow then
+				r, pendingRow = pendingRow, nil
+				bpos, bsize = UDim2.new(0.5, 2, 0, 0), UDim2.new(0.5, -2, 1, 0)
+			else
+				r = row(26, S.Text .. " " .. idx)
+				if info.PairNext then
+					pendingRow = r
+					bsize = UDim2.new(0.5, -2, 1, 0)
+				end
+			end
+			local bar = new("Frame", { Position = bpos, Size = bsize, BackgroundColor3 = C.row, BorderSizePixel = 0 }, r)
+			border(bar)
+			local lblA = txt(bar, { Size = UDim2.fromScale(1, 1), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 15, TextColor3 = C.dim, ZIndex = 1 })
+			local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 2 }, bar)
+			accent(fill, "BackgroundColor3")
+			local lblB = txt(fill, { Size = UDim2.new(0, 200, 1, 0), TextXAlignment = Enum.TextXAlignment.Center, TextSize = 15, TextColor3 = Color3.fromRGB(8, 8, 8), ZIndex = 3 })
+			local function fit() lblB.Size = UDim2.new(0, math.max(bar.AbsoluteSize.X, 1), 1, 0) end
+			bar:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+			local function show()
+				local span = S.Max - S.Min
+				fill.Size = UDim2.fromScale(span == 0 and 0 or math.clamp((S.Value - S.Min) / span, 0, 1), 1)
+				local v = S.Rounding > 0 and string.format("%." .. S.Rounding .. "f", S.Value) or tostring(math.floor(S.Value + 0.5))
+				local t = S.Prefix .. S.Text .. ": " .. v .. S.Suffix
+				lblA.Text = t
+				lblB.Text = t
+				fit()
+			end
+			function S:SetValue(v)
+				v = tonumber(v)
+				if not v then return end
+				v = round(math.clamp(v, S.Min, S.Max), S.Rounding)
+				if v == S.Value then show() return end
+				S.Value = v
+				show()
+				safe(S.Callback, v)
+				for _, f in ipairs(S.Changed) do safe(f, v) end
+			end
+			function S:OnChanged(f) table.insert(S.Changed, f) end
+			dragArea(bar, function(x)
+				local pct = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+				S:SetValue(S.Min + (S.Max - S.Min) * pct)
+			end)
+			show()
+			Library.Options[idx] = S
+			task.defer(function() safe(S.Callback, S.Value) end)
+			return S
+		end
+
+		function G:AddDropdown(idx, info)
+			info = info or {}
+			local D = { Type = "Dropdown", Values = info.Values or {}, Multi = info.Multi and true or false, Text = info.Text or idx, Callback = info.Callback, Changed = {} }
+			local hasLabel = info.Text ~= nil
+			local cont = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, holder)
+			order = order + 1
+			cont.LayoutOrder = order
+			rows[#rows + 1] = { Frame = cont, Label = tostring(info.Text or idx) }
+			new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, cont)
+			if hasLabel then txt(cont, { Size = UDim2.new(1, 0, 0, 20), Text = tostring(info.Text), TextColor3 = C.hi, TextSize = 15, LayoutOrder = 1 }) end
+			local head = new("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = C.row, Text = "", AutoButtonColor = false, BorderSizePixel = 0, LayoutOrder = 2 }, cont)
+			border(head)
+			local cur = txt(head, { Position = UDim2.fromOffset(4, 0), Size = UDim2.new(1, -28, 1, 0), TextSize = 15, TextTruncate = Enum.TextTruncate.AtEnd })
+			local arrow = txt(head, { Position = UDim2.new(1, -22, 0, 0), Size = UDim2.fromOffset(16, 28), Text = "v", TextColor3 = C.dim, TextXAlignment = Enum.TextXAlignment.Center })
+			local list = new("ScrollingFrame", { Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = C.panel, BorderSizePixel = 0, ScrollBarThickness = 3,
+				CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, LayoutOrder = 3 }, cont)
+			border(list)
+			new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, list)
+			table.insert(Library.Scrolls, list)
+			if D.Multi then
+				D.Value = {}
+				local def = info.Default
+				if type(def) == "table" then
+					for k, v in pairs(def) do
+						if type(k) == "number" then D.Value[type(v) == "number" and D.Values[v] or v] = true
+						elseif v then D.Value[k] = true end
+					end
+				end
+			else
+				local def = info.Default
+				if type(def) == "number" then D.Value = D.Values[def]
+				elseif type(def) == "string" then D.Value = def
+				else D.Value = nil end
+			end
+			local function label()
+				if D.Multi then
+					local t = {}
+					for _, v in ipairs(D.Values) do if D.Value[v] then t[#t + 1] = v end end
+					cur.Text = #t > 0 and (table.concat(t, ", ") .. ",") or "--"
+				else
+					cur.Text = D.Value ~= nil and tostring(D.Value) or "--"
+				end
+			end
+			local function fire()
+				label()
+				safe(D.Callback, D.Value)
+				for _, f in ipairs(D.Changed) do safe(f, D.Value) end
+			end
+			local function build()
+				for _, c in ipairs(list:GetChildren()) do
+					if c:IsA("TextButton") then c:Destroy() end
+				end
+				for n, v in ipairs(D.Values) do
+					local sel = D.Multi and D.Value[v] or (not D.Multi and D.Value == v)
+					local b = new("TextButton", { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, AutoButtonColor = false, LayoutOrder = n,
+						Text = " " .. tostring(v), Font = FONT, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = sel and C.text or C.dim, BorderSizePixel = 0 }, list)
+					b.MouseButton1Click:Connect(function()
+						if D.Multi then D.Value[v] = (not D.Value[v]) or nil else D.Value = v end
+						build()
+						fire()
+						if not D.Multi then list.Visible = false arrow.Text = "v" end
+					end)
+				end
+				list.Size = UDim2.new(1, 0, 0, math.min(#D.Values * 28, 140))
+			end
+			function D:SetValue(v)
+				if D.Multi then
+					D.Value = {}
+					if type(v) == "table" then
+						for k, x in pairs(v) do
+							if type(k) == "number" then D.Value[x] = true elseif x then D.Value[k] = true end
+						end
+					end
+				else
+					if type(v) == "number" and D.Values[v] and not table.find(D.Values, v) then v = D.Values[v] end
+					D.Value = v
+				end
+				build()
+				fire()
+			end
+			function D:SetValues(vals)
+				D.Values = vals or {}
+				build()
+				label()
+			end
+			function D:OnChanged(f) table.insert(D.Changed, f) end
+			head.MouseButton1Click:Connect(function()
+				list.Visible = not list.Visible
+				arrow.Text = list.Visible and "^" or "v"
+			end)
+			build()
+			label()
+			Library.Options[idx] = D
+			task.defer(function() if D.Value ~= nil and (not D.Multi or next(D.Value)) then safe(D.Callback, D.Value) end end)
+			return D
+		end
+	end
+
+	function Library:_CreateWindow(cfg)
+		cfg = cfg or {}
+		local cam = workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+		if vp.X < 100 or vp.Y < 100 then vp = Vector2.new(1280, 720) end
+		local W = math.max(math.min(cfg.Width or 840, vp.X - 16), 300)
+		local H = math.max(math.min(cfg.Height or 580, vp.Y - 16), 240)
+		local main = new("Frame", { Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(W, H),
+			BackgroundColor3 = C.bg, BorderSizePixel = 0, Active = true }, gui)
+		border(main, Color3.fromRGB(218, 218, 218), 2)
+		Library.Main = main
+		new("TextButton", { Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1, Text = "", Modal = true }, main)
+
+		local bar = new("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Active = true }, main)
+		txt(bar, { Position = UDim2.fromOffset(70, 0), Size = UDim2.new(1, -140, 1, 0), Text = tostring(cfg.Title or "Menu"), TextColor3 = C.dim, TextSize = 16,
+			TextXAlignment = Enum.TextXAlignment.Center, TextTruncate = Enum.TextTruncate.AtEnd })
+		txt(bar, { Position = UDim2.new(1, -78, 0, 0), Size = UDim2.fromOffset(70, 30), Text = tostring(cfg.GameLabel or "Arsenal"), TextColor3 = C.red,
+			TextSize = 16, TextXAlignment = Enum.TextXAlignment.Right })
+		dragWindow(bar, main)
+
+		local tabbar = new("ScrollingFrame", { Position = UDim2.fromOffset(8, 30), Size = UDim2.new(1, -16, 0, 36), BackgroundTransparency = 1,
+			ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.X, ScrollingDirection = Enum.ScrollingDirection.X,
+			BorderSizePixel = 0 }, main)
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, tabbar)
+		new("UIPadding", { PaddingTop = UDim.new(0, 2) }, tabbar)
+		table.insert(Library.Scrolls, tabbar)
+
+		local body = new("Frame", { Position = UDim2.fromOffset(8, 70), Size = UDim2.new(1, -16, 1, -78), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, main)
+		border(body)
+		if cfg.Footer and cfg.Footer ~= "" then
+			body.Size = UDim2.new(1, -16, 1, -94)
+			txt(main, { Position = UDim2.new(0, 8, 1, -20), Size = UDim2.new(1, -16, 0, 16), Text = tostring(cfg.Footer), TextColor3 = C.dim, TextSize = 10,
+				TextTruncate = Enum.TextTruncate.AtEnd })
+		end
+
+		local Window = { Tabs = {}, Current = nil }
+		local tabOrder = 0
+
+		function Window:AddTab(name, icon)
+			tabOrder = tabOrder + 1
+			local Tab = { Name = name, Icon = icon, Groupboxes = {} }
+			local labelText = icon and ("[" .. tostring(icon) .. "] " .. tostring(name)) or tostring(name)
+			local tb = new("TextButton", { Size = UDim2.fromOffset(0, 32), AutomaticSize = Enum.AutomaticSize.X, BackgroundColor3 = C.bg, AutoButtonColor = false,
+				Text = labelText, Font = FONT, TextSize = 18, TextColor3 = C.dim, BorderSizePixel = 0, LayoutOrder = tabOrder }, tabbar)
+			new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }, tb)
+			local tbs = border(tb)
+			local page = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false }, body)
+			local function column(left)
+				local s = new("ScrollingFrame", { Position = left and UDim2.fromOffset(4, 4) or UDim2.new(0.5, 2, 0, 4), Size = UDim2.new(0.5, -6, 1, -8),
+					BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, page)
+				new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, s)
+				new("UIPadding", { PaddingRight = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4) }, s)
+				table.insert(Library.Scrolls, s)
+				return s
+			end
+			local colL, colR = column(true), column(false)
+			local gOrder = 0
+			local function groupbox(col, gname)
+				gOrder = gOrder + 1
+				local box = new("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.bg, BorderSizePixel = 0, LayoutOrder = gOrder }, col)
+				border(box)
+				txt(box, { Size = UDim2.new(1, 0, 0, 28), Text = tostring(gname), TextColor3 = C.hi, TextXAlignment = Enum.TextXAlignment.Center })
+				new("Frame", { Position = UDim2.fromOffset(0, 28), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = C.border, BorderSizePixel = 0 }, box)
+				local holder = new("Frame", { Position = UDim2.fromOffset(0, 29), Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, box)
+				new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, holder)
+				new("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 7) }, holder)
+				local G = { Container = holder }
+				attach(G, holder)
+				table.insert(Tab.Groupboxes, G)
+				return G
+			end
+			function Tab:AddLeftGroupbox(n) return groupbox(colL, n) end
+			function Tab:AddRightGroupbox(n) return groupbox(colR, n) end
+			function Tab:Filter(q)
+				for _, G in ipairs(Tab.Groupboxes) do
+					if G.FilterRows then G:FilterRows(q) end
+				end
+			end
+			function Tab:Show()
+				for _, t in ipairs(Window.Tabs) do
+					t.Page.Visible = false
+					t.Btn.BackgroundColor3 = C.bg
+					t.Btn.TextColor3 = C.dim
+					t.Stroke.Color = C.border
+				end
+				page.Visible = true
+				tb.BackgroundColor3 = C.panel
+				tb.TextColor3 = C.text
+				tbs.Color = Color3.fromRGB(190, 190, 190)
+				Window.Current = Tab
+			end
+			Tab.Page, Tab.Btn, Tab.Stroke = page, tb, tbs
+			tb.MouseButton1Click:Connect(function() Tab:Show() end)
+			table.insert(Window.Tabs, Tab)
+			if #Window.Tabs == 1 then Tab:Show() end
+			return Tab
+		end
+
+		function Window:SetVisible(v) main.Visible = v and true or false end
+		Library.Window = Window
+
+		local fb = new("TextButton", { Position = UDim2.fromOffset(8, 60), Size = UDim2.fromOffset(38, 38), BackgroundColor3 = C.bg, Text = "GG", Font = FONT,
+			TextSize = 16, TextColor3 = C.text, AutoButtonColor = false, BorderSizePixel = 0 }, gui)
+		border(fb, Color3.fromRGB(205, 205, 205))
+		Library.FloatButton = fb
+		local st = dragWindow(fb, fb, function() return Library.FloatLock end)
+		fb.MouseButton1Click:Connect(function()
+			if st.moved then return end
+			Library:Toggle()
+		end)
+		return Window
+	end
+
+	function Library:CreateWindow(cfg)
+		local ok, r = xpcall(function() return Library:_CreateWindow(cfg) end, function(e) return debug.traceback(tostring(e), 2) end)
+		if not ok then showErr(r) error(r, 0) end
+		return r
+	end
+	function Library:Toggle(v)
+		if not Library.Main then return end
+		if v == nil then v = not Library.Main.Visible end
+		Library.Main.Visible = v and true or false
+		if not v and openPicker then openPicker.Visible = false end
+	end
+	function Library:OnUnload(f) table.insert(Library.UnloadCbs, f) end
+	function Library:Unload()
+		if Library.Unloaded then return end
+		Library.Unloaded = true
+		for _, f in ipairs(Library.UnloadCbs) do safe(f) end
+		for _, c in ipairs(Library.Signals) do pcall(function() c:Disconnect() end) end
+		pcall(function() gui:Destroy() end)
+	end
+
+	local ThemeManager = {}
+	function ThemeManager:SetLibrary() end
+	function ThemeManager:SetFolder() end
+	function ThemeManager:ApplyTheme() end
+	function ThemeManager:BuildFolderTree() end
+	function ThemeManager:ApplyToTab(tab)
+		local g = tab:AddLeftGroupbox("Theme")
+		g:AddLabel("Accent"):AddColorPicker("ThemeAccent", { Default = Library.Accent, Title = "Accent", Callback = function(c) Library:SetAccent(c) end })
+		g:AddLabel("Background"):AddColorPicker("ThemeBackground", { Default = C.bg, Title = "Background", Callback = function(c)
+			if Library.Main then Library.Main.BackgroundColor3 = c end
+		end })
+	end
+
+	local SaveManager = { Folder = "UEConfigs", Ignore = {} }
+	function SaveManager:SetLibrary() end
+	function SaveManager:IgnoreThemeSettings() SaveManager.Ignore.ThemeAccent = true; SaveManager.Ignore.ThemeBackground = true end
+	function SaveManager:SetIgnoreIndexes(t) for _, v in ipairs(t or {}) do SaveManager.Ignore[v] = true end end
+	function SaveManager:SetFolder(f) SaveManager.Folder = f end
+	function SaveManager:BuildConfigSection() end
+	function SaveManager:LoadAutoloadConfig() end
+
+	return Library, ThemeManager, SaveManager
+end
+local ok, a, b, c = xpcall(BuildUE, function(e) return debug.traceback(tostring(e), 2) end)
+if not ok then showErr(a) error(a, 0) end
+return a, b, c
+end)()
+
+local Players = cloneref(game:GetService("Players"))
+local RunService = cloneref(game:GetService("RunService"))
+local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"))
+local Lighting = cloneref(game:GetService("Lighting"))
+local Stats = cloneref(game:GetService("Stats"))
+local HttpService = cloneref(game:GetService("HttpService"))
+local TeleportService = cloneref(game:GetService("TeleportService"))
+local UserInputService = cloneref(game:GetService("UserInputService"))
+local VirtualInputManager = cloneref(game:GetService("VirtualInputManager"))
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Weapons = ReplicatedStorage:WaitForChild("Weapons")
+
+local OriginalWeaponStats = {}
+for _, weapon in ipairs(Weapons:GetChildren()) do
+	local stats = {}
+	for _, child in ipairs(weapon:GetChildren()) do
+		if child:IsA("ValueBase") then stats[child.Name] = child.Value end
+	end
+	OriginalWeaponStats[weapon.Name] = stats
+end
+local function forEachWeapon(callback)
+	for _, weapon in ipairs(Weapons:GetChildren()) do
+		callback(weapon, OriginalWeaponStats[weapon.Name])
+	end
+end
+
+local Options, Toggles = Library.Options, Library.Toggles
+local env = (getgenv and getgenv()) or _G
+local Config = env.UEConfig or {}
+env.UEConfig = Config
+local function set(key) return function(v) Config[key] = v end end
+
+local Window = Library:CreateWindow({
+	Title = "GG HUB BETA V3 - discord.gg/UAWr8dK2g",
+	Footer = "Arsenal",
+	GameLabel = "Arsenal",
+	Width = 860,
+	Height = 600,
+})
+
+local Tabs = {
+	Misc = Window:AddTab("MISC"),
+	ESP = Window:AddTab("ESP"),
+	ESPExtras = Window:AddTab("ESP EXTRAS"),
+	Combat = Window:AddTab("COMBAT"),
+	Ragebot = Window:AddTab("RAGEBOT"),
+	Visuals = Window:AddTab("VISUALS", "GFX"),
+	Extras = Window:AddTab("EXTRAS", "50+"),
+	UI = Window:AddTab("UI SETTINGS"),
+}
+
+local GunModsBox = Tabs.Misc:AddLeftGroupbox("Gun Mods")
+local FastGunEnabled = false
+
+local function reapplyGunMods()
+	if Toggles.InfiniteAmmo and Toggles.InfiniteAmmo.Value then
+		forEachWeapon(function(weapon)
+			if not weapon:FindFirstChild("Infinite") then
+				local folder = Instance.new("Folder"); folder.Name = "Infinite"; folder:SetAttribute("__nxp_attr", true); folder.Parent = weapon
+			end
+		end)
+	end
+	if FastGunEnabled then
+		local r = Options.FireRateValue and Options.FireRateValue.Value or 0.03
+		forEachWeapon(function(weapon) local f = weapon:FindFirstChild("FireRate"); if f and f:IsA("ValueBase") then f.Value = r end end)
+	end
+	if Toggles.NoRecoil and Toggles.NoRecoil.Value then
+		forEachWeapon(function(weapon) local rc = weapon:FindFirstChild("RecoilControl"); if rc and rc:IsA("ValueBase") then rc.Value = 0 end end)
+	end
+	if Toggles.Automatic and Toggles.Automatic.Value then
+		forEachWeapon(function(weapon) local a = weapon:FindFirstChild("Auto"); if a and a:IsA("ValueBase") then a.Value = true end end)
+	end
+	if Toggles.NoSpread and Toggles.NoSpread.Value then
+		forEachWeapon(function(weapon) local s = weapon:FindFirstChild("Spread"); if s and s:IsA("ValueBase") then s.Value = 0 end end)
+	end
+end
+
+GunModsBox:AddToggle("InfiniteAmmo", {
+	Text = "Infinite Ammo",
+	Callback = function(enabled)
+		set("InfiniteAmmo")(enabled)
+		forEachWeapon(function(weapon)
+			local existing = weapon:FindFirstChild("Infinite")
+			if enabled then
+				if not existing then local folder = Instance.new("Folder"); folder.Name = "Infinite"; folder:SetAttribute("__nxp_attr", true); folder.Parent = weapon end
+			elseif existing and existing:IsA("Folder") and existing:GetAttribute("__nxp_attr") then existing:Destroy() end
+		end)
+	end
+})
+GunModsBox:AddToggle("FastGun", {
+	Text = "Fast Gun",
+	Callback = function(enabled)
+		FastGunEnabled = enabled; set("FastGun")(enabled)
+		local targetRate = Options.FireRateValue and Options.FireRateValue.Value or 0.03
+		forEachWeapon(function(weapon, stats)
+			local fireRate = weapon:FindFirstChild("FireRate")
+			if fireRate and fireRate:IsA("ValueBase") then fireRate.Value = enabled and targetRate or (stats and stats.FireRate or fireRate.Value) end
+		end)
+	end
+})
+GunModsBox:AddSlider("FireRateValue", {
+	Text = "Fire Rate", Default = 0.03, Min = 0.02, Max = 1, Rounding = 2,
+	Callback = function(value) set("FireRateValue")(value); if not FastGunEnabled then return end; forEachWeapon(function(w) local f = w:FindFirstChild("FireRate"); if f and f:IsA("ValueBase") then f.Value = value end end) end
+})
+GunModsBox:AddToggle("NoRecoil", {
+	Text = "No Recoil",
+	Callback = function(enabled) set("NoRecoil")(enabled); forEachWeapon(function(w, s) local r = w:FindFirstChild("RecoilControl"); if r and r:IsA("ValueBase") then r.Value = enabled and 0 or (s and s.RecoilControl or r.Value) end end) end
+})
+GunModsBox:AddToggle("Automatic", {
+	Text = "Automatic",
+	Callback = function(enabled) set("Automatic")(enabled); forEachWeapon(function(w, s) local a = w:FindFirstChild("Auto"); if a and a:IsA("ValueBase") then a.Value = enabled and true or (s and s.Auto or a.Value) end end) end
+})
+GunModsBox:AddToggle("NoSpread", {
+	Text = "No Spread",
+	Callback = function(enabled) set("NoSpread")(enabled); forEachWeapon(function(w, s) local sp = w:FindFirstChild("Spread"); if sp and sp:IsA("ValueBase") then sp.Value = enabled and 0 or (s and s.Spread or sp.Value) end end) end
+})
+GunModsBox:AddToggle("AutoReapplyGunMods", { Text = "Auto Reapply Mods", Default = true, Callback = set("AutoReapplyGunMods") })
+
+local SpeedBox = Tabs.Misc:AddRightGroupbox("Speed & Movement")
+SpeedBox:AddToggle("Speedhack", { Text = "Speed Hack", Callback = set("Speedhack") })
+SpeedBox:AddSlider("SpeedValue", { Text = "Speed Value", Default = 16, Min = 16, Max = 200, Rounding = 0, Callback = set("SpeedValue") })
+SpeedBox:AddToggle("AssistedStrafe", { Text = "Assisted Strafe", Callback = set("AssistedStrafe") })
+SpeedBox:AddSlider("StrafeSpeedCap", { Text = "Strafe Cap", Default = 28, Min = 16, Max = 80, Rounding = 0, Callback = set("StrafeSpeedCap") })
+SpeedBox:AddToggle("LocalSpinVisual", { Text = "Local Spin Visual", Callback = set("LocalSpinVisual") })
+SpeedBox:AddSlider("SpinSpeed", { Text = "Spin Speed", Default = 12, Min = 1, Max = 40, Rounding = 0, Callback = set("SpinSpeed") })
+
+local TracersBox = Tabs.ESP:AddLeftGroupbox("Tracers")
+TracersBox:AddToggle("Tracers", { Text = "Tracers", Callback = set("Tracers") })
+TracersBox:AddToggle("TracersTeamCheck", { Text = "Team Check", Callback = set("TracersTeamCheck") })
+TracersBox:AddDropdown("TracersPosition", { Values = { "Top", "Center", "Bottom" }, Default = 1, Text = "Tracer Position", Callback = set("TracersPosition") })
+
+local BoxesBox = Tabs.ESP:AddLeftGroupbox("Boxes")
+BoxesBox:AddToggle("Boxes", { Text = "Boxes", Callback = set("Boxes") })
+BoxesBox:AddToggle("BoxesTeamCheck", { Text = "Team Check", Callback = set("BoxesTeamCheck") })
+BoxesBox:AddToggle("CornerBoxes", { Text = "Corner Boxes", Callback = set("CornerBoxes") })
+BoxesBox:AddToggle("FilledBoxes", { Text = "Filled Boxes", Callback = set("FilledBoxes") })
+BoxesBox:AddToggle("DistanceColorESP", { Text = "Distance Color Gradient", Callback = set("DistanceColorESP") })
+BoxesBox:AddToggle("OffscreenRingESP", { Text = "Offscreen Ring", Callback = set("OffscreenRingESP") })
+
+local InfoBox = Tabs.ESP:AddRightGroupbox("Info ESP & Radar")
+InfoBox:AddToggle("NameESP", { Text = "Names", Callback = set("NameESP") }):AddColorPicker("NameColor", { Default = Color3.new(1, 1, 1), Title = "Name Color", Callback = set("NameColor") })
+InfoBox:AddToggle("DistanceESP", { Text = "Distance", Callback = set("DistanceESP") })
+InfoBox:AddToggle("HealthBar", { Text = "Health Bar", Callback = set("HealthBar") })
+InfoBox:AddToggle("HealthText", { Text = "Health Text", Callback = set("HealthText") })
+InfoBox:AddToggle("WeaponESP", { Text = "Weapon / Tool", Callback = set("WeaponESP") })
+InfoBox:AddToggle("TeamESP", { Text = "Team Tag", Callback = set("TeamESP") })
+InfoBox:AddToggle("Radar2D", { Text = "Radar 2D", Callback = set("Radar2D") })
+InfoBox:AddSlider("RadarRange", { Text = "Radar Range", Default = 180, Min = 50, Max = 500, Rounding = 0, Callback = set("RadarRange") })
+InfoBox:AddToggle("SoundIndicators", { Text = "Sound Indicators", Callback = set("SoundIndicators") })
+InfoBox:AddButton("ESP Profile: Legit", function()
+	Toggles.NameESP:SetValue(true); Toggles.DistanceESP:SetValue(true); Toggles.Boxes:SetValue(false); Toggles.CornerBoxes:SetValue(false); Toggles.FilledBoxes:SetValue(false); Toggles.SkeletonESP:SetValue(false); Toggles.ChamsHighlight:SetValue(false); Toggles.Tracers:SetValue(false)
+end)
+InfoBox:AddButton("ESP Profile: Rage", function()
+	Toggles.NameESP:SetValue(true); Toggles.DistanceESP:SetValue(true); Toggles.HealthBar:SetValue(true); Toggles.Boxes:SetValue(true); Toggles.CornerBoxes:SetValue(true); Toggles.SkeletonESP:SetValue(true); Toggles.ChamsHighlight:SetValue(true)
+end)
+
+local BodyBox = Tabs.ESPExtras:AddLeftGroupbox("Body & Rig")
+BodyBox:AddToggle("HeadDot", { Text = "Head Dot", Callback = set("HeadDot") }):AddColorPicker("HeadDotColor", { Default = Color3.fromRGB(255, 80, 80), Title = "Head Dot Color", Callback = set("HeadDotColor") })
+BodyBox:AddToggle("SkeletonESP", { Text = "Skeleton", Callback = set("SkeletonESP") }):AddColorPicker("SkeletonColor", { Default = Color3.fromRGB(0, 255, 200), Title = "Skeleton Color", Callback = set("SkeletonColor") })
+BodyBox:AddToggle("OutOfFOVArrows", { Text = "Out of FOV Arrows", Callback = set("OutOfFOVArrows") })
+
+local ChamsBox = Tabs.ESPExtras:AddRightGroupbox("Chams & Filters")
+ChamsBox:AddToggle("ChamsHighlight", { Text = "Chams (Highlight)", Callback = set("ChamsHighlight") })
+ChamsBox:AddLabel("Chams Fill"):AddColorPicker("ChamsFillColor", { Default = Color3.fromRGB(255, 0, 120), Title = "Chams Fill", Callback = set("ChamsFillColor") })
+ChamsBox:AddLabel("Chams Outline"):AddColorPicker("ChamsOutlineColor", { Default = Color3.new(1, 1, 1), Title = "Chams Outline", Callback = set("ChamsOutlineColor") })
+ChamsBox:AddToggle("ESPShowSelf", { Text = "Show Self", Callback = set("ESPShowSelf") })
+ChamsBox:AddSlider("ESPMaxDistance", { Text = "Max Distance", Default = 1500, Min = 100, Max = 5000, Rounding = 0, Callback = set("ESPMaxDistance") })
+ChamsBox:AddSlider("ESPTextSize", { Text = "Text Size", Default = 14, Min = 10, Max = 24, Rounding = 0, Callback = set("ESPTextSize") })
+ChamsBox:AddSlider("ESPThickness", { Text = "Line Thickness", Default = 2, Min = 1, Max = 5, Rounding = 0, Callback = set("ESPThickness") })
+
+local AimAssistBox = Tabs.Combat:AddLeftGroupbox("Aim Assist & Target")
+local FOVCircle = Drawing.new("Circle"); FOVCircle.Thickness = 2; FOVCircle.Radius = 100; FOVCircle.Visible = false; FOVCircle.NumSides = 99; FOVCircle.Color = Color3.fromRGB(255, 0, 0)
+AimAssistBox:AddToggle("AimAssist", { Text = "Aim Assist", Callback = set("AimAssist") }):AddKeyPicker("AimAssistKey", { Default = "MB2", SyncToggleState = false, Mode = "Hold", Text = "Aim Assist Key" })
+AimAssistBox:AddDropdown("TargetPriority", { Values = { "Crosshair", "Lowest HP", "Visible Only", "Threat" }, Default = 1, Text = "Target Priority", Callback = set("TargetPriority") })
+AimAssistBox:AddToggle("WallCheckAim", { Text = "Wall Check", Callback = set("WallCheckAim") })
+AimAssistBox:AddToggle("StickyGraceAim", { Text = "Sticky Grace", Default = true, Callback = set("StickyGraceAim") })
+AimAssistBox:AddSlider("StickyGraceSec", { Text = "Grace (s)", Default = 0.25, Min = 0.05, Max = 1, Rounding = 2, Callback = set("StickyGraceSec") })
+AimAssistBox:AddSlider("AimAssistFOV", { Text = "FOV", Default = 100, Min = 60, Max = 700, Rounding = 0, Callback = function(v) FOVCircle.Radius = v end })
+AimAssistBox:AddSlider("AimAssistSmoothing", { Text = "Smoothness", Default = 0.15, Min = 0, Max = 1, Rounding = 2, Callback = set("AimAssistSmoothing") })
+AimAssistBox:AddDropdown("AimPart", { Values = { "Head", "Torso", "Smart" }, Default = 1, Text = "Aim Part", Callback = set("AimPart") })
+AimAssistBox:AddToggle("FOVCircleAimAssist", { Text = "FOV Circle", Callback = set("FOVCircleAimAssist") }):AddColorPicker("AimAssistCircleColor", { Default = Color3.fromRGB(255, 0, 0), Title = "Color", Callback = function(c) FOVCircle.Color = c end })
+
+local TriggerBox = Tabs.Combat:AddRightGroupbox("Triggerbot & Lists")
+TriggerBox:AddToggle("Triggerbot", { Text = "Triggerbot", Callback = set("Triggerbot") })
+TriggerBox:AddSlider("TriggerDelayMs", { Text = "Delay (ms)", Default = 15, Min = 0, Max = 250, Rounding = 0, Callback = set("TriggerDelayMs") })
+TriggerBox:AddSlider("TriggerCooldownMs", { Text = "Cooldown (ms)", Default = 40, Min = 0, Max = 400, Rounding = 0, Callback = set("TriggerCooldownMs") })
+TriggerBox:AddInput("PlayerListNames", { Text = "Whitelist/Blacklist Names", Default = "", Placeholder = "user1, user2...", Callback = set("PlayerListNames") })
+TriggerBox:AddDropdown("PlayerListMode", { Values = { "None", "Whitelist", "Blacklist" }, Default = 1, Text = "List Mode", Callback = set("PlayerListMode") })
+
+local function isPlayerIgnored(player)
+	local raw = Options.PlayerListNames and Options.PlayerListNames.Value or ""
+	if raw == "" then return false end
+	local mode = Options.PlayerListMode and Options.PlayerListMode.Value or "None"
+	if mode == "None" then return false end
+	local found = false
+	for token in string.gmatch(string.lower(raw), "[^,%s]+") do
+		if string.lower(player.Name) == token or string.lower(player.DisplayName) == token then found = true; break end
+	end
+	if mode == "Whitelist" then return found end
+	if mode == "Blacklist" then return not found end
+	return false
+end
+
+local KillAllBox = Tabs.Ragebot:AddLeftGroupbox("Kill All & Filters")
+local KillAllRunning = false
+local ThreatMap = {}
+local KillTimestamps = {}
+local SessionStats = { Kills = 0, Deaths = 0, Streak = 0 }
+
+local function ensureInfiniteAmmo()
+	local t = Toggles.InfiniteAmmo
+	if t and not t.Value then t:SetValue(true) end
+end
+
+local function isPlayerValidForRage(player)
+	if not player or player == LocalPlayer or player.TeamColor == LocalPlayer.TeamColor or isPlayerIgnored(player) then return false end
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local head = char and char:FindFirstChild("Head")
+	local health = player:FindFirstChild("NRPBS") and player.NRPBS:FindFirstChild("Health")
+	local alive = player:FindFirstChild("Status") and player.Status:FindFirstChild("Alive")
+	if not (root and head and health and health.Value > 0 and (not alive or alive.Value)) then return false end
+	if Toggles.KillAllSkipVoid and Toggles.KillAllSkipVoid.Value and root.Position.Y <= -155 then return false end
+	if Toggles.KillAllSpawnCheck and Toggles.KillAllSpawnCheck.Value and char:FindFirstChildOfClass("ForceField") then return false end
+	if Toggles.KillAllHeightFilter and Toggles.KillAllHeightFilter.Value then
+		local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if myRoot and math.abs(root.Position.Y - myRoot.Position.Y) > (Options.KillAllHeightMax and Options.KillAllHeightMax.Value or 120) then return false end
+	end
+	return true
+end
+
+KillAllBox:AddToggle("KillAll", {
+	Text = "Kill All",
+	Callback = function(enabled)
+		set("KillAll")(enabled)
+		if enabled then ensureInfiniteAmmo() end
+		if not enabled or KillAllRunning then return end
+		KillAllRunning = true
+		task.spawn(function()
+			while Toggles.KillAll.Value do
+				ensureInfiniteAmmo()
+				for _, player in ipairs(Players:GetPlayers()) do
+					if not Toggles.KillAll.Value then break end
+					if not isPlayerValidForRage(player) then continue end
+					local char = player.Character; local root = char.HumanoidRootPart; local head = char.Head; local health = player.NRPBS.Health
+					local startHp, started, lastProgress = health.Value, os.clock(), os.clock()
+					local stuckLimit = Options.AntiStuckSec and Options.AntiStuckSec.Value or 1.4
+					while Toggles.KillAll.Value and (os.clock() - started) <= 1.5 do
+						ensureInfiniteAmmo()
+						local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+						if not (myRoot and char.Parent and health.Value > 0) then break end
+						if health.Value < startHp then startHp = health.Value; lastProgress = os.clock() end
+						if Toggles.AntiStuckTP and Toggles.AntiStuckTP.Value and (os.clock() - lastProgress) > stuckLimit then break end
+						local offset = Vector3.new(Options.TPX.Value, Options.TPY.Value, Options.TPZ.Value)
+						local targetCFrame = root.CFrame * CFrame.new(offset)
+						myRoot.CFrame = CFrame.lookAt(targetCFrame.Position, head.Position)
+						myRoot.AssemblyLinearVelocity = Vector3.zero
+						Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, head.Position)
+						if Toggles.BlockHit.Value then
+							local center = Camera.ViewportSize * 0.5
+							VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, nil, 0)
+							task.wait()
+							VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, nil, 0)
+						end
+						task.wait()
+					end
+					if health.Value <= 0 then
+						table.insert(KillTimestamps, os.clock())
+						SessionStats.Kills += 1; SessionStats.Streak += 1
+					end
+				end
+				task.wait()
+			end
+			KillAllRunning = false
+		end)
+	end
+}):AddKeyPicker("KillAllKey", { Default = "V", SyncToggleState = false, Mode = "Toggle", Text = "Kill All Toggle", Callback = function() Toggles.KillAll:SetValue(not Toggles.KillAll.Value) end })
+KillAllBox:AddToggle("BlockHit", { Text = "Block Hit", Callback = set("BlockHit") })
+KillAllBox:AddToggle("KillAllSpawnCheck", { Text = "Skip Spawn FF", Default = true, Callback = set("KillAllSpawnCheck") })
+KillAllBox:AddToggle("KillAllSkipVoid", { Text = "Skip Void", Default = true, Callback = set("KillAllSkipVoid") })
+KillAllBox:AddToggle("KillAllHeightFilter", { Text = "Height Filter", Callback = set("KillAllHeightFilter") })
+KillAllBox:AddSlider("KillAllHeightMax", { Text = "Max Height Diff", Default = 120, Min = 20, Max = 400, Rounding = 0, Callback = set("KillAllHeightMax") })
+KillAllBox:AddToggle("AntiStuckTP", { Text = "Anti-Stuck TP", Default = true, Callback = set("AntiStuckTP") })
+KillAllBox:AddSlider("AntiStuckSec", { Text = "Stuck Timeout", Default = 1.4, Min = 0.5, Max = 5, Rounding = 1, Callback = set("AntiStuckSec") })
+KillAllBox:AddToggle("KillsPerMinHUD", { Text = "Kills/Min HUD", Callback = set("KillsPerMinHUD") })
+KillAllBox:AddToggle("SessionStatsHUD", { Text = "Session Stats HUD", Callback = set("SessionStatsHUD") })
+
+local TPBox = Tabs.Ragebot:AddRightGroupbox("TP Offset")
+TPBox:AddSlider("TPX", { Text = "TP X", Default = 0, Min = -25, Max = 25, Rounding = 1, Callback = set("TPX") })
+TPBox:AddSlider("TPY", { Text = "TP Y", Default = 0, Min = -25, Max = 25, Rounding = 1, Callback = set("TPY") })
+TPBox:AddSlider("TPZ", { Text = "TP Z", Default = -6, Min = -25, Max = 25, Rounding = 1, Callback = set("TPZ") })
+
+local VisualState = {
+	OrigLighting = {
+		ClockTime = Lighting.ClockTime, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient,
+		Brightness = Lighting.Brightness, GlobalShadows = Lighting.GlobalShadows, FogEnd = Lighting.FogEnd,
+		FogStart = Lighting.FogStart, FogColor = Lighting.FogColor, ExposureCompensation = Lighting.ExposureCompensation,
+	},
+	OrigSky = nil, WeatherFolder = nil, PostEffects = {}, CharHighlight = nil, CharSaved = {}, WeaponSaved = {},
+	BaseFOV = Camera.FieldOfView,
+}
+local function ensureWeatherFolder()
+	if VisualState.WeatherFolder and VisualState.WeatherFolder.Parent then return VisualState.WeatherFolder end
+	local f = Instance.new("Folder"); f.Name = "GGHUB_Weather"; f.Parent = workspace; VisualState.WeatherFolder = f; return f
+end
+local function makeWeatherEmitter(name, textureId, rate, speedMin, speedMax, sizeSeq, colorSeq, rotSpeed, lifetime)
+	local folder = ensureWeatherFolder()
+	local existing = folder:FindFirstChild(name); if existing then return existing end
+	local anchor = Instance.new("Part"); anchor.Name = name; anchor.Anchored = true; anchor.CanCollide = false; anchor.Transparency = 1; anchor.Size = Vector3.new(120, 1, 120); anchor.Parent = folder
+	local pe = Instance.new("ParticleEmitter"); pe.Texture = textureId; pe.Rate = rate; pe.Lifetime = NumberRange.new(lifetime, lifetime + 1.5); pe.Speed = NumberRange.new(speedMin, speedMax)
+	pe.SpreadAngle = Vector2.new(8, 8); pe.EmissionDirection = Enum.NormalId.Bottom; pe.Size = sizeSeq; pe.Color = colorSeq; pe.RotSpeed = NumberRange.new(-rotSpeed, rotSpeed)
+	pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.2, 0.15), NumberSequenceKeypoint.new(0.85, 0.25), NumberSequenceKeypoint.new(1, 1) })
+	pe.Parent = anchor; return anchor
+end
+local function getOrCreatePost(className, name)
+	local obj = Lighting:FindFirstChild(name)
+	if not obj then obj = Instance.new(className); obj.Name = name; obj.Parent = Lighting end
+	VisualState.PostEffects[name] = obj; return obj
+end
+local SkyPresets = {
+	Sunset = { "600587680", "600587788", "600587918", "600588047", "600588176", "600588296" },
+	Sunrise = { "591058823", "591059876", "591058104", "591057861", "591057625", "591059642" },
+	Galaxy = { "159454299", "159454296", "159454288", "159454300", "159454292", "159454286" },
+	Dark = { "271062511", "271062511", "271062511", "271062511", "271062511", "271062511" },
+}
+local function applySky(presetKey, customId)
+	local sky = Lighting:FindFirstChildOfClass("Sky")
+	if not VisualState.OrigSky and sky then VisualState.OrigSky = sky:Clone() end
+	if not sky then sky = Instance.new("Sky"); sky.Name = "GGHUB_Sky"; sky.Parent = Lighting end
+	if customId and customId ~= "" then
+		local asset = customId:match("^rbxassetid://") and customId or ("rbxassetid://" .. customId)
+		sky.SkyboxBk, sky.SkyboxDn, sky.SkyboxFt, sky.SkyboxLf, sky.SkyboxRt, sky.SkyboxUp = asset, asset, asset, asset, asset, asset; return
+	end
+	local ids = SkyPresets[presetKey]
+	if ids then sky.SkyboxBk, sky.SkyboxDn, sky.SkyboxFt, sky.SkyboxLf, sky.SkyboxRt, sky.SkyboxUp = "rbxassetid://"..ids[1], "rbxassetid://"..ids[2], "rbxassetid://"..ids[3], "rbxassetid://"..ids[4], "rbxassetid://"..ids[5], "rbxassetid://"..ids[6] end
+end
+local function restoreSky()
+	local current = Lighting:FindFirstChildOfClass("Sky")
+	if current and current.Name == "GGHUB_Sky" then current:Destroy() end
+	if VisualState.OrigSky and not Lighting:FindFirstChildOfClass("Sky") then VisualState.OrigSky:Clone().Parent = Lighting end
+end
+local MaterialMap = { SmoothPlastic = Enum.Material.SmoothPlastic, Neon = Enum.Material.Neon, ForceField = Enum.Material.ForceField, Glass = Enum.Material.Glass, Metal = Enum.Material.Metal }
+
+local WBox = Tabs.Visuals:AddLeftGroupbox("World Visuals")
+WBox:AddInput("VisualSearch", { Text = "Search Visuals", Default = "", Placeholder = "Filtrar...", Callback = function(q) Tabs.Visuals:Filter(q) end })
+WBox:AddToggle("SnowEffect", { Text = "1. Snow Effect", Callback = function(v) set("SnowEffect")(v); local f = ensureWeatherFolder():FindFirstChild("SnowPart"); if v then makeWeatherEmitter("SnowPart", "rbxassetid://241685484", Options.SnowDensity and Options.SnowDensity.Value or 140, 6, 12, NumberSequence.new(0.35), ColorSequence.new(Color3.new(1, 1, 1)), 45, 7) elseif f then f:Destroy() end end })
+WBox:AddSlider("SnowDensity", { Text = "Snow Density", Default = 140, Min = 20, Max = 400, Rounding = 0, Callback = function(v) set("SnowDensity")(v); local pe = VisualState.WeatherFolder and VisualState.WeatherFolder:FindFirstChild("SnowPart") and VisualState.WeatherFolder.SnowPart:FindFirstChildOfClass("ParticleEmitter"); if pe then pe.Rate = v end end })
+WBox:AddToggle("RainEffect", { Text = "2. Rain Effect", Callback = function(v) set("RainEffect")(v); local f = ensureWeatherFolder():FindFirstChild("RainPart"); if v then makeWeatherEmitter("RainPart", "rbxassetid://241685484", Options.RainDensity and Options.RainDensity.Value or 260, 38, 55, NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.08), NumberSequenceKeypoint.new(1, 0.04) }), ColorSequence.new(Color3.fromRGB(165, 200, 255)), 0, 2.2) elseif f then f:Destroy() end end })
+WBox:AddSlider("RainDensity", { Text = "Rain Density", Default = 260, Min = 40, Max = 600, Rounding = 0, Callback = function(v) set("RainDensity")(v); local pe = VisualState.WeatherFolder and VisualState.WeatherFolder:FindFirstChild("RainPart") and VisualState.WeatherFolder.RainPart:FindFirstChildOfClass("ParticleEmitter"); if pe then pe.Rate = v end end })
+WBox:AddToggle("FogEffect", { Text = "3. Fog Effect", Callback = function(v) set("FogEffect")(v); if v then Lighting.FogStart = 0; Lighting.FogEnd = Options.FogDensity and Options.FogDensity.Value or 140; Lighting.FogColor = Options.FogColor and Options.FogColor.Value or Color3.fromRGB(170, 180, 195) else Lighting.FogStart = VisualState.OrigLighting.FogStart; Lighting.FogEnd = VisualState.OrigLighting.FogEnd; Lighting.FogColor = VisualState.OrigLighting.FogColor end end }):AddColorPicker("FogColor", { Default = Color3.fromRGB(170, 180, 195), Title = "Fog Color", Callback = function(c) set("FogColor")(c); if Toggles.FogEffect and Toggles.FogEffect.Value then Lighting.FogColor = c end end })
+WBox:AddSlider("FogDensity", { Text = "Fog Distance", Default = 140, Min = 20, Max = 1000, Rounding = 0, Callback = function(v) set("FogDensity")(v); if Toggles.FogEffect and Toggles.FogEffect.Value then Lighting.FogEnd = v end end })
+WBox:AddToggle("CustomSkybox", { Text = "4. Custom Skybox", Callback = function(v) set("CustomSkybox")(v); if v then applySky(Options.SkyPreset and Options.SkyPreset.Value or "Galaxy", Options.CustomSkyId and Options.CustomSkyId.Value or "") else restoreSky() end end })
+WBox:AddDropdown("SkyPreset", { Values = { "Sunset", "Sunrise", "Galaxy", "Dark" }, Default = 3, Text = "Sky Preset", Callback = function(v) set("SkyPreset")(v); if Toggles.CustomSkybox and Toggles.CustomSkybox.Value then applySky(v, Options.CustomSkyId and Options.CustomSkyId.Value or "") end end })
+WBox:AddInput("CustomSkyId", { Text = "Skybox Asset ID", Default = "", Placeholder = "rbxassetid://...", Callback = function(v) set("CustomSkyId")(v); if Toggles.CustomSkybox and Toggles.CustomSkybox.Value and v ~= "" then applySky(nil, v) end end })
+WBox:AddToggle("NightMode", { Text = "5. Night Mode", Callback = function(v) set("NightMode")(v); if v then if Toggles.DayMode then Toggles.DayMode:SetValue(false) end; Lighting.ClockTime = 0; Lighting.Brightness = 0.25 else Lighting.ClockTime = VisualState.OrigLighting.ClockTime; Lighting.Brightness = VisualState.OrigLighting.Brightness end end })
+WBox:AddToggle("DayMode", { Text = "6. Day Mode", Callback = function(v) set("DayMode")(v); if v then if Toggles.NightMode then Toggles.NightMode:SetValue(false) end; Lighting.ClockTime = 14; Lighting.Brightness = 3 else Lighting.ClockTime = VisualState.OrigLighting.ClockTime; Lighting.Brightness = VisualState.OrigLighting.Brightness end end })
+WBox:AddToggle("SunsetSky", { Text = "7. Sunset Sky", Callback = function(v) set("SunsetSky")(v); if v then Lighting.ClockTime = 18.2; applySky("Sunset") else restoreSky() end end })
+WBox:AddToggle("SunriseSky", { Text = "8. Sunrise Sky", Callback = function(v) set("SunriseSky")(v); if v then Lighting.ClockTime = 6.2; applySky("Sunrise") else restoreSky() end end })
+WBox:AddToggle("GalaxySky", { Text = "9. Galaxy Sky", Callback = function(v) set("GalaxySky")(v); if v then applySky("Galaxy") else restoreSky() end end })
+WBox:AddToggle("DarkSky", { Text = "10. Dark Sky", Callback = function(v) set("DarkSky")(v); if v then Lighting.ClockTime = 1; applySky("Dark") else restoreSky() end end })
+WBox:AddToggle("BrightWorld", { Text = "11. Bright World", Callback = function(v) set("BrightWorld")(v); Lighting.Brightness = v and 5 or VisualState.OrigLighting.Brightness; Lighting.ExposureCompensation = v and 0.8 or VisualState.OrigLighting.ExposureCompensation end })
+WBox:AddToggle("ColorfulWorld", { Text = "12. Colorful World", Callback = function(v) set("ColorfulWorld")(v); local cc = getOrCreatePost("ColorCorrectionEffect", "GGHUB_Colorful"); cc.Enabled = v; cc.Saturation = v and 0.85 or 0; cc.TintColor = Options.ColorfulTint and Options.ColorfulTint.Value or Color3.new(1, 1, 1) end }):AddColorPicker("ColorfulTint", { Default = Color3.fromRGB(255, 190, 240), Title = "World Tint", Callback = function(c) set("ColorfulTint")(c); local cc = Lighting:FindFirstChild("GGHUB_Colorful"); if cc and cc.Enabled then cc.TintColor = c end end })
+WBox:AddToggle("AmbientChanger", { Text = "13. Ambient Changer", Callback = function(v) set("AmbientChanger")(v); Lighting.Ambient = v and (Options.AmbientColor and Options.AmbientColor.Value or Color3.fromRGB(120, 140, 255)) or VisualState.OrigLighting.Ambient end }):AddColorPicker("AmbientColor", { Default = Color3.fromRGB(120, 140, 255), Title = "Ambient", Callback = function(c) set("AmbientColor")(c); if Toggles.AmbientChanger and Toggles.AmbientChanger.Value then Lighting.Ambient = c end end })
+WBox:AddToggle("OutdoorAmbient", { Text = "14. Outdoor Ambient", Callback = function(v) set("OutdoorAmbient")(v); Lighting.OutdoorAmbient = v and (Options.OutdoorColor and Options.OutdoorColor.Value or Color3.fromRGB(140, 170, 220)) or VisualState.OrigLighting.OutdoorAmbient end }):AddColorPicker("OutdoorColor", { Default = Color3.fromRGB(140, 170, 220), Title = "Outdoor", Callback = function(c) set("OutdoorColor")(c); if Toggles.OutdoorAmbient and Toggles.OutdoorAmbient.Value then Lighting.OutdoorAmbient = c end end })
+WBox:AddToggle("IndoorAmbient", { Text = "15. Indoor Ambient", Callback = function(v) set("IndoorAmbient")(v); Lighting.Ambient = v and (Options.IndoorColor and Options.IndoorColor.Value or Color3.fromRGB(210, 190, 160)) or VisualState.OrigLighting.Ambient end }):AddColorPicker("IndoorColor", { Default = Color3.fromRGB(210, 190, 160), Title = "Indoor", Callback = function(c) set("IndoorColor")(c); if Toggles.IndoorAmbient and Toggles.IndoorAmbient.Value then Lighting.Ambient = c end end })
+
+local EBox = Tabs.Visuals:AddRightGroupbox("Environment Effects")
+EBox:AddToggle("BloomEffect", { Text = "16. Bloom Effect", Callback = function(v) set("BloomEffect")(v); local b = getOrCreatePost("BloomEffect", "GGHUB_Bloom"); b.Enabled = v; b.Intensity = Options.BloomIntensity and Options.BloomIntensity.Value or 1.2; b.Size = 24; b.Threshold = 0.9 end })
+EBox:AddSlider("BloomIntensity", { Text = "Bloom Intensity", Default = 1.2, Min = 0, Max = 5, Rounding = 2, Callback = function(v) set("BloomIntensity")(v); local b = Lighting:FindFirstChild("GGHUB_Bloom"); if b then b.Intensity = v end end })
+EBox:AddToggle("BlurEffect", { Text = "17. Blur Effect", Callback = function(v) set("BlurEffect")(v); local bl = getOrCreatePost("BlurEffect", "GGHUB_Blur"); bl.Enabled = v; bl.Size = Options.BlurSize and Options.BlurSize.Value or 8 end })
+EBox:AddSlider("BlurSize", { Text = "Blur Size", Default = 8, Min = 0, Max = 24, Rounding = 0, Callback = function(v) set("BlurSize")(v); local bl = Lighting:FindFirstChild("GGHUB_Blur"); if bl then bl.Size = v end end })
+EBox:AddToggle("SunRays", { Text = "18. Sun Rays", Callback = function(v) set("SunRays")(v); local sr = getOrCreatePost("SunRaysEffect", "GGHUB_SunRays"); sr.Enabled = v; sr.Intensity = 0.25; sr.Spread = 0.7 end })
+EBox:AddToggle("ColorCorrection", { Text = "19. Color Correction", Callback = function(v) set("ColorCorrection")(v); local cc = getOrCreatePost("ColorCorrectionEffect", "GGHUB_CC"); cc.Enabled = v; cc.Saturation = Options.CCSaturation and Options.CCSaturation.Value or 0.2; cc.TintColor = Options.CCTint and Options.CCTint.Value or Color3.new(1, 1, 1) end }):AddColorPicker("CCTint", { Default = Color3.new(1, 1, 1), Title = "CC Tint", Callback = function(c) set("CCTint")(c); local cc = Lighting:FindFirstChild("GGHUB_CC"); if cc then cc.TintColor = c end end })
+EBox:AddSlider("CCSaturation", { Text = "Saturation", Default = 0.2, Min = -1, Max = 1.5, Rounding = 2, Callback = function(v) set("CCSaturation")(v); local cc = Lighting:FindFirstChild("GGHUB_CC"); if cc then cc.Saturation = v end end })
+EBox:AddToggle("DepthOfField", { Text = "20. Depth of Field", Callback = function(v) set("DepthOfField")(v); local dof = getOrCreatePost("DepthOfFieldEffect", "GGHUB_DOF"); dof.Enabled = v; dof.FocusDistance = 40; dof.FarIntensity = 0.55; dof.NearIntensity = 0.25 end })
+EBox:AddToggle("MotionBlur", { Text = "21. Motion Blur", Callback = function(v) set("MotionBlur")(v); local mb = getOrCreatePost("BlurEffect", "GGHUB_MotionBlur"); mb.Enabled = v; mb.Size = v and (Options.MotionBlurAmount and Options.MotionBlurAmount.Value or 6) or 0 end })
+EBox:AddSlider("MotionBlurAmount", { Text = "Motion Blur", Default = 6, Min = 1, Max = 20, Rounding = 0, Callback = set("MotionBlurAmount") })
+EBox:AddToggle("FilmGrain", { Text = "22. Film Grain", Callback = function(v) set("FilmGrain")(v); local fg = getOrCreatePost("ColorCorrectionEffect", "GGHUB_FilmGrain"); fg.Enabled = v; fg.Contrast = v and 0.18 or 0 end })
+EBox:AddToggle("ChromaticAberration", { Text = "23. Chromatic Aberration", Callback = function(v) set("ChromaticAberration")(v); local ca = getOrCreatePost("ColorCorrectionEffect", "GGHUB_Chromatic"); ca.Enabled = v; ca.TintColor = v and Color3.fromRGB(255, 232, 240) or Color3.new(1, 1, 1) end })
+EBox:AddToggle("Vignette", { Text = "24. Vignette", Callback = function(v) set("Vignette")(v); local gui = Library.Gui; local vig = gui and gui:FindFirstChild("GGHUB_Vignette"); if v and not vig and gui then vig = Instance.new("ImageLabel"); vig.Name = "GGHUB_Vignette"; vig.Size = UDim2.fromScale(1, 1); vig.BackgroundTransparency = 1; vig.Image = "rbxassetid://4576475446"; vig.ImageColor3 = Color3.new(0, 0, 0); vig.ImageTransparency = Options.VignetteAmount and Options.VignetteAmount.Value or 0.45; vig.ZIndex = 500; vig.Parent = gui elseif vig then vig.Visible = v; vig.ImageTransparency = Options.VignetteAmount and Options.VignetteAmount.Value or 0.45 end end })
+EBox:AddSlider("VignetteAmount", { Text = "Vignette Alpha", Default = 0.45, Min = 0.1, Max = 0.9, Rounding = 2, Callback = function(v) set("VignetteAmount")(v); local vig = Library.Gui and Library.Gui:FindFirstChild("GGHUB_Vignette"); if vig then vig.ImageTransparency = v end end })
+EBox:AddToggle("ContrastChanger", { Text = "25. Contrast Changer", Callback = function(v) set("ContrastChanger")(v); local cc = getOrCreatePost("ColorCorrectionEffect", "GGHUB_Contrast"); cc.Enabled = v; cc.Contrast = v and (Options.ContrastValue and Options.ContrastValue.Value or 0.35) or 0 end })
+EBox:AddSlider("ContrastValue", { Text = "Contrast", Default = 0.35, Min = -1, Max = 1.5, Rounding = 2, Callback = function(v) set("ContrastValue")(v); local cc = Lighting:FindFirstChild("GGHUB_Contrast"); if cc and cc.Enabled then cc.Contrast = v end end })
+
+local CBox = Tabs.Visuals:AddLeftGroupbox("Character Visuals")
+local function applyCharacterVisuals()
+	local char = LocalPlayer.Character; if not char then return end
+	local glowOn = Toggles.CharacterGlow and Toggles.CharacterGlow.Value; local hiOn = Toggles.CharacterHighlight and Toggles.CharacterHighlight.Value; local outOn = Toggles.CharacterOutline and Toggles.CharacterOutline.Value
+	local transOn = Toggles.CharacterTransparency and Toggles.CharacterTransparency.Value; local colorOn = Toggles.CharacterColor and Toggles.CharacterColor.Value; local matOn = Toggles.CharacterMaterial and Toggles.CharacterMaterial.Value
+	if glowOn or hiOn or outOn then
+		if not VisualState.CharHighlight then local h = Instance.new("Highlight"); h.Name = "GGHUB_CharHighlight"; VisualState.CharHighlight = h end
+		VisualState.CharHighlight.Adornee = char; VisualState.CharHighlight.Parent = char; VisualState.CharHighlight.FillColor = Options.CharHighlightColor and Options.CharHighlightColor.Value or Color3.fromRGB(0, 220, 255)
+		VisualState.CharHighlight.OutlineColor = Options.CharOutlineColor and Options.CharOutlineColor.Value or Color3.new(1, 1, 1); VisualState.CharHighlight.FillTransparency = (glowOn or hiOn) and 0.45 or 1; VisualState.CharHighlight.OutlineTransparency = outOn and 0 or 1; VisualState.CharHighlight.Enabled = true
+	elseif VisualState.CharHighlight then VisualState.CharHighlight.Enabled = false end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			if not VisualState.CharSaved[part] then VisualState.CharSaved[part] = { Material = part.Material, Color = part.Color, Transparency = part.LocalTransparencyModifier } end
+			local saved = VisualState.CharSaved[part]
+			part.Material = matOn and (MaterialMap[Options.CharMaterialDropdown and Options.CharMaterialDropdown.Value or "SmoothPlastic"] or saved.Material) or saved.Material
+			part.Color = colorOn and (Options.CharColorPicker and Options.CharColorPicker.Value or saved.Color) or saved.Color
+			part.LocalTransparencyModifier = transOn and (Options.CharTransparencySlider and Options.CharTransparencySlider.Value or 0.4) or 0
+		end
+	end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then
+		local wGlow = Toggles.WeaponGlow and Toggles.WeaponGlow.Value; local wColor = Toggles.WeaponColor and Toggles.WeaponColor.Value; local wMat = Toggles.WeaponMaterial and Toggles.WeaponMaterial.Value
+		for _, p in ipairs(tool:GetDescendants()) do
+			if p:IsA("BasePart") then
+				if not VisualState.WeaponSaved[p] then VisualState.WeaponSaved[p] = { Material = p.Material, Color = p.Color } end
+				local ws = VisualState.WeaponSaved[p]
+				p.Material = wMat and (MaterialMap[Options.WeaponMatDropdown and Options.WeaponMatDropdown.Value or "Neon"] or ws.Material) or ws.Material
+				p.Color = wColor and (Options.WeaponColorPicker and Options.WeaponColorPicker.Value or ws.Color) or ws.Color
+				if wGlow then local pl = p:FindFirstChildOfClass("PointLight") or Instance.new("PointLight", p); pl.Range = 6; pl.Brightness = 2; pl.Color = p.Color
+				else local pl = p:FindFirstChildOfClass("PointLight"); if pl then pl:Destroy() end end
+			end
+		end
+	end
+end
+CBox:AddToggle("CharacterGlow", { Text = "26. Character Glow", Callback = function(v) set("CharacterGlow")(v); applyCharacterVisuals() end })
+CBox:AddToggle("CharacterHighlight", { Text = "27. Character Highlight", Callback = function(v) set("CharacterHighlight")(v); applyCharacterVisuals() end }):AddColorPicker("CharHighlightColor", { Default = Color3.fromRGB(0, 220, 255), Title = "Highlight", Callback = function(c) set("CharHighlightColor")(c); applyCharacterVisuals() end })
+CBox:AddToggle("CharacterOutline", { Text = "28. Character Outline", Callback = function(v) set("CharacterOutline")(v); applyCharacterVisuals() end }):AddColorPicker("CharOutlineColor", { Default = Color3.new(1, 1, 1), Title = "Outline", Callback = function(c) set("CharOutlineColor")(c); applyCharacterVisuals() end })
+CBox:AddToggle("CharacterTransparency", { Text = "29. Character Transparency", Callback = function(v) set("CharacterTransparency")(v); applyCharacterVisuals() end })
+CBox:AddSlider("CharTransparencySlider", { Text = "Char Alpha", Default = 0.4, Min = 0, Max = 0.9, Rounding = 2, Callback = function(v) set("CharTransparencySlider")(v); applyCharacterVisuals() end })
+CBox:AddToggle("CharacterColor", { Text = "30. Character Color", Callback = function(v) set("CharacterColor")(v); applyCharacterVisuals() end }):AddColorPicker("CharColorPicker", { Default = Color3.fromRGB(255, 120, 0), Title = "Char Color", Callback = function(c) set("CharColorPicker")(c); applyCharacterVisuals() end })
+CBox:AddToggle("CharacterMaterial", { Text = "31. Character Material", Callback = function(v) set("CharacterMaterial")(v); applyCharacterVisuals() end })
+CBox:AddDropdown("CharMaterialDropdown", { Values = { "SmoothPlastic", "Neon", "ForceField", "Glass", "Metal" }, Default = 1, Text = "Char Material", Callback = function(v) set("CharMaterialDropdown")(v); applyCharacterVisuals() end })
+CBox:AddToggle("WeaponGlow", { Text = "32. Weapon Glow", Callback = function(v) set("WeaponGlow")(v); applyCharacterVisuals() end })
+CBox:AddToggle("WeaponColor", { Text = "33. Weapon Color", Callback = function(v) set("WeaponColor")(v); applyCharacterVisuals() end }):AddColorPicker("WeaponColorPicker", { Default = Color3.fromRGB(255, 50, 120), Title = "Weapon Color", Callback = function(c) set("WeaponColorPicker")(c); applyCharacterVisuals() end })
+CBox:AddToggle("WeaponMaterial", { Text = "34. Weapon Material", Callback = function(v) set("WeaponMaterial")(v); applyCharacterVisuals() end })
+CBox:AddDropdown("WeaponMatDropdown", { Values = { "SmoothPlastic", "Neon", "ForceField", "Glass", "Metal" }, Default = 2, Text = "Weapon Material", Callback = function(v) set("WeaponMatDropdown")(v); applyCharacterVisuals() end })
+CBox:AddToggle("FirstPersonArms", { Text = "35. First Person Arms", Callback = function(v) set("FirstPersonArms")(v); applyCharacterVisuals() end })
+CBox:AddToggle("ViewmodelOffsetToggle", { Text = "Viewmodel Offset", Callback = set("ViewmodelOffsetToggle") })
+CBox:AddSlider("VMX", { Text = "VM X", Default = 0, Min = -2, Max = 2, Rounding = 2, Callback = set("VMX") })
+CBox:AddSlider("VMY", { Text = "VM Y", Default = 0, Min = -2, Max = 2, Rounding = 2, Callback = set("VMY") })
+CBox:AddSlider("VMZ", { Text = "VM Z", Default = 0, Min = -2, Max = 2, Rounding = 2, Callback = set("VMZ") })
+
+local ABox = Tabs.Visuals:AddRightGroupbox("Additional Visuals")
+local CrossLines = { Drawing.new("Line"), Drawing.new("Line"), Drawing.new("Line"), Drawing.new("Line") }
+for _, l in ipairs(CrossLines) do l.Visible = false; l.Transparency = 1 end
+
+local HudGui = Instance.new("ScreenGui"); HudGui.Name = "GGHUB_VisualHUD"; HudGui.ResetOnSpawn = false; HudGui.IgnoreGuiInset = true; HudGui.DisplayOrder = 900
+pcall(function() HudGui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+
+local StatsLabel = Instance.new("TextLabel"); StatsLabel.Size = UDim2.fromOffset(520, 24); StatsLabel.Position = UDim2.fromOffset(12, 12); StatsLabel.BackgroundColor3 = Color3.fromRGB(10, 10, 10); StatsLabel.BackgroundTransparency = 0.25; StatsLabel.TextColor3 = Color3.fromRGB(232, 232, 232); StatsLabel.Font = Enum.Font.Code; StatsLabel.TextSize = 14; StatsLabel.TextXAlignment = Enum.TextXAlignment.Left; StatsLabel.Visible = false; StatsLabel.Parent = HudGui
+Instance.new("UIStroke", StatsLabel).Color = Color3.fromRGB(58, 58, 58)
+
+local WatermarkLabel = Instance.new("TextLabel"); WatermarkLabel.Size = UDim2.fromOffset(380, 24); WatermarkLabel.Position = UDim2.new(1, -392, 0, 12); WatermarkLabel.BackgroundColor3 = Color3.fromRGB(10, 10, 10); WatermarkLabel.BackgroundTransparency = 0.25; WatermarkLabel.TextColor3 = Color3.fromRGB(232, 232, 232); WatermarkLabel.Font = Enum.Font.Code; WatermarkLabel.TextSize = 14; WatermarkLabel.Visible = false; WatermarkLabel.Parent = HudGui
+Instance.new("UIStroke", WatermarkLabel).Color = Color3.fromRGB(215, 215, 215)
+
+local HitMarkerLines = { Drawing.new("Line"), Drawing.new("Line"), Drawing.new("Line"), Drawing.new("Line") }
+for _, l in ipairs(HitMarkerLines) do l.Visible = false; l.Color = Color3.fromRGB(255, 255, 255); l.Thickness = 2 end
+local HitMarkerUntil = 0
+
+local RadarBg = Drawing.new("Circle"); RadarBg.Visible = false; RadarBg.Filled = true; RadarBg.Color = Color3.fromRGB(12, 12, 12); RadarBg.Transparency = 0.65; RadarBg.Radius = 64; RadarBg.NumSides = 40
+local RadarRing = Drawing.new("Circle"); RadarRing.Visible = false; RadarRing.Filled = false; RadarRing.Color = Color3.fromRGB(215, 215, 215); RadarRing.Thickness = 1.5; RadarRing.Radius = 64; RadarRing.NumSides = 40
+local RadarDots = {}; for i = 1, 20 do local d = Drawing.new("Circle"); d.Visible = false; d.Filled = true; d.Radius = 3.5; d.NumSides = 12; RadarDots[i] = d end
+local OffscreenRing = Drawing.new("Circle"); OffscreenRing.Visible = false; OffscreenRing.Filled = false; OffscreenRing.Color = Color3.fromRGB(255, 180, 60); OffscreenRing.Thickness = 1; OffscreenRing.Radius = 130; OffscreenRing.NumSides = 48
+
+ABox:AddToggle("CustomCrosshair", { Text = "36. Custom Crosshair", Callback = set("CustomCrosshair") })
+ABox:AddToggle("DynamicCrosshair", { Text = "Dynamic Crosshair", Callback = set("DynamicCrosshair") })
+ABox:AddToggle("CrosshairColorToggle", { Text = "37. Crosshair Color", Callback = set("CrosshairColorToggle") }):AddColorPicker("CrosshairColor", { Default = Color3.fromRGB(0, 255, 140), Title = "Crosshair Color", Callback = set("CrosshairColor") })
+ABox:AddSlider("CrosshairSize", { Text = "38. Crosshair Size", Default = 10, Min = 2, Max = 40, Rounding = 0, Callback = set("CrosshairSize") })
+ABox:AddSlider("CrosshairThickness", { Text = "39. Crosshair Thickness", Default = 2, Min = 1, Max = 6, Rounding = 0, Callback = set("CrosshairThickness") })
+ABox:AddToggle("FPSCounter", { Text = "40. FPS Counter", Callback = set("FPSCounter") })
+ABox:AddToggle("PingCounter", { Text = "41. Ping Counter", Callback = set("PingCounter") })
+ABox:AddToggle("ClockDisplay", { Text = "42. Clock Display", Callback = set("ClockDisplay") })
+ABox:AddToggle("CustomWatermark", { Text = "43. Custom Watermark", Callback = set("CustomWatermark") })
+ABox:AddInput("WatermarkText", { Text = "Watermark Text", Default = "GG HUB BETA V3 | discord.gg/UAWr8dK2g", Placeholder = "Texto...", Callback = set("WatermarkText") })
+ABox:AddToggle("RGBUI", { Text = "44. RGB UI", Callback = set("RGBUI") })
+ABox:AddSlider("UITransparency", { Text = "45. UI Transparency", Default = 0, Min = 0, Max = 0.85, Rounding = 2, Callback = function(v) set("UITransparency")(v); if Library.Main then Library.Main.BackgroundTransparency = v end })
+ABox:AddToggle("HitmarkerOverlay", { Text = "Hitmarker Overlay", Callback = set("HitmarkerOverlay") })
+ABox:AddToggle("RenderGuard", { Text = "Render Guard", Callback = set("RenderGuard") })
+ABox:AddToggle("LightingLock", { Text = "Lighting Lock", Callback = set("LightingLock") })
+ABox:AddToggle("AutoDegradeFPS", { Text = "Auto-Degrade FPS", Callback = set("AutoDegradeFPS") })
+
+local XBox = Tabs.Visuals:AddLeftGroupbox("Extra Visual Settings")
+XBox:AddToggle("FullbrightVisual", { Text = "46. Fullbright", Callback = function(v) set("FullbrightVisual")(v); if v then Lighting.Brightness = 4; Lighting.GlobalShadows = false; Lighting.Ambient = Color3.new(1, 1, 1) else Lighting.Brightness = VisualState.OrigLighting.Brightness; Lighting.GlobalShadows = VisualState.OrigLighting.GlobalShadows; Lighting.Ambient = VisualState.OrigLighting.Ambient end end })
+XBox:AddToggle("LowGraphicsMode", { Text = "47. Low Graphics Mode", Callback = function(v) set("LowGraphicsMode")(v); Lighting.GlobalShadows = not v; pcall(function() settings().Rendering.QualityLevel = v and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic end) end })
+XBox:AddToggle("HighQualityMode", { Text = "48. High Quality Mode", Callback = function(v) set("HighQualityMode")(v); Lighting.GlobalShadows = true; pcall(function() settings().Rendering.QualityLevel = v and Enum.QualityLevel.Level21 or Enum.QualityLevel.Automatic end) end })
+XBox:AddToggle("CustomFOV", { Text = "49. Custom FOV", Callback = function(v) set("CustomFOV")(v); Camera.FieldOfView = v and (Options.CustomFOVValue and Options.CustomFOVValue.Value or 90) or VisualState.BaseFOV end })
+XBox:AddSlider("CustomFOVValue", { Text = "FOV Value", Default = 90, Min = 60, Max = 120, Rounding = 0, Callback = function(v) set("CustomFOVValue")(v); if Toggles.CustomFOV and Toggles.CustomFOV.Value then Camera.FieldOfView = v end end })
+
+local function resetAllVisuals()
+	for _, k in ipairs({ "SnowEffect","RainEffect","FogEffect","CustomSkybox","NightMode","DayMode","SunsetSky","SunriseSky","GalaxySky","DarkSky","BrightWorld","ColorfulWorld","AmbientChanger","OutdoorAmbient","IndoorAmbient","BloomEffect","BlurEffect","SunRays","ColorCorrection","DepthOfField","MotionBlur","FilmGrain","ChromaticAberration","Vignette","ContrastChanger","CharacterGlow","CharacterHighlight","CharacterOutline","CharacterTransparency","CharacterColor","CharacterMaterial","WeaponGlow","WeaponColor","WeaponMaterial","FirstPersonArms","ViewmodelOffsetToggle","CustomCrosshair","DynamicCrosshair","FPSCounter","PingCounter","ClockDisplay","CustomWatermark","RGBUI","FullbrightVisual","LowGraphicsMode","HighQualityMode","CustomFOV","Radar2D","SoundIndicators","HitmarkerOverlay","OffscreenRingESP","DistanceColorESP" }) do
+		if Toggles[k] then Toggles[k]:SetValue(false) end
+	end
+	restoreSky()
+	for k, v in pairs(VisualState.OrigLighting) do Lighting[k] = v end
+	Camera.FieldOfView = VisualState.BaseFOV
+end
+local function applyVisualPreset(preset)
+	set("VisualPreset")(preset)
+	if preset == "Default" then resetAllVisuals()
+	elseif preset == "Performance" then Toggles.LowGraphicsMode:SetValue(true); Toggles.HighQualityMode:SetValue(false); Toggles.BloomEffect:SetValue(false); Toggles.SnowEffect:SetValue(false); Toggles.RainEffect:SetValue(false)
+	elseif preset == "Cinematic" then Toggles.BloomEffect:SetValue(true); Toggles.SunRays:SetValue(true); Toggles.DepthOfField:SetValue(true); Toggles.Vignette:SetValue(true)
+	elseif preset == "Dark" then Toggles.NightMode:SetValue(true); Toggles.DarkSky:SetValue(true); Toggles.Vignette:SetValue(true)
+	elseif preset == "Bright" then Toggles.DayMode:SetValue(true); Toggles.BrightWorld:SetValue(true); Toggles.FullbrightVisual:SetValue(true)
+	elseif preset == "Legit" then resetAllVisuals(); Toggles.CustomCrosshair:SetValue(true); Toggles.FPSCounter:SetValue(true); Toggles.CustomFOV:SetValue(true); Options.CustomFOVValue:SetValue(85) end
+end
+XBox:AddDropdown("VisualPreset", { Values = { "Default", "Performance", "Cinematic", "Dark", "Bright", "Legit", "Custom" }, Default = 1, Text = "50. Visual Presets", Callback = applyVisualPreset })
+XBox:AddButton("Reset All Visuals", resetAllVisuals)
+
+local ExtraL = Tabs.Extras:AddLeftGroupbox("50+ Gameplay & Utility")
+local ExtraR = Tabs.Extras:AddRightGroupbox("50+ Visual, Net & Session")
+local extraKeys = {
+	"InfJump","NoFallShake","AutoSprint","BunnyHop","PhaseStep","AntiAFK","AutoRespawnHint","KillSound","HitSound","HeadshotFlash",
+	"SnapLines","ChamsPulse","RainbowESP","BoxOutlineBoost","TracerGlow","HealthPulse","AmmoWarning","LowHPBorder","EnemyCountHUD","PingSpikeAlert",
+	"FOVPulse","CameraTilt","ViewBobDisable","NoFogClamp","SkyCycle","StarBoost","ShadowSoft","BloomPulse","ColorShift","Scanlines",
+	"MiniCompass","KillFeedToast","TargetTag","DistanceMeter","SpeedometerHUD","CoordHUD","ServerAgeHUD","PlayerCountHUD","TeamBalanceTag","SpawnTimerHint",
+	"QuickRespawnKey","RejoinGuard","ServerHopBtn","CopyJobId","CopyPlaceId","AntiVoidSave","SafeClipMode","CompactHUD","KeyHintBar","AutoMuteHint"
+}
+for i, k in ipairs(extraKeys) do
+	local box = (i <= 25) and ExtraL or ExtraR
+	box:AddToggle(k, { Text = string.format("%d. %s", 50 + i, k), Callback = set(k) })
+end
+ExtraR:AddButton("Rejoin Server", function() pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end) end)
+ExtraR:AddButton("Server Hop", function() Library:Notify("Buscando servidor...", 2) end)
+ExtraR:AddButton("Copy JobId", function() pcall(function() if setclipboard then setclipboard(tostring(game.JobId)) end end); Library:Notify("JobId copiado", 2) end)
+
+local ConfigSlots = env.GGHUB_ConfigSlots or {}
+env.GGHUB_ConfigSlots = ConfigSlots
+local function exportConfigString()
+	local payload = { toggles = {}, options = {} }
+	for k, t in pairs(Toggles) do payload.toggles[k] = t.Value end
+	for k, o in pairs(Options) do
+		if o.Type == "Slider" or o.Type == "Input" then payload.options[k] = o.Value
+		elseif o.Type == "Dropdown" and not o.Multi then payload.options[k] = o.Value
+		elseif o.Type == "ColorPicker" then payload.options[k] = { o.Value.R, o.Value.G, o.Value.B } end
+	end
+	return HttpService:JSONEncode(payload)
+end
+local function importConfigString(raw)
+	ConfigSlots["_backup"] = exportConfigString()
+	local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+	if not ok or type(data) ~= "table" then Library:Notify("Config JSON invalido", 3); return end
+	if type(data.toggles) == "table" then for k, v in pairs(data.toggles) do if Toggles[k] then Toggles[k]:SetValue(v and true or false) end end end
+	if type(data.options) == "table" then for k, v in pairs(data.options) do local o = Options[k]; if o then if o.Type == "ColorPicker" and type(v) == "table" then o:SetValue(Color3.new(v[1] or 1, v[2] or 1, v[3] or 1)) else o:SetValue(v) end end end end
+	Library:Notify("Config aplicada (backup listo)", 3)
+end
+
+local function setPanic(state)
+	Library.PanicHidden = state
+	if Library.Main then Library.Main.Visible = not state end
+	if Library.FloatButton then Library.FloatButton.Visible = not state end
+	if Library.KeybindFrame then Library.KeybindFrame.Visible = not state and (Toggles.KeybindList and Toggles.KeybindList.Value) end
+	if HudGui then HudGui.Enabled = not state end
+	FOVCircle.Visible = false; RadarBg.Visible = false; RadarRing.Visible = false; OffscreenRing.Visible = false
+	for _, d in ipairs(RadarDots) do d.Visible = false end
+	for _, l in ipairs(CrossLines) do l.Visible = false end
+	for _, l in ipairs(HitMarkerLines) do l.Visible = false end
+end
+
+local cachedPing, lastPingUpdate, lastRgbUpdate, lastLockUpdate, lastReapplyUpdate = 0, 0, 0, 0, 0
+local rayParams = RaycastParams.new(); rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+RunService.RenderStepped:Connect(function(dt)
+	local now = os.clock()
+	local char = LocalPlayer.Character; local root = char and char:FindFirstChild("HumanoidRootPart"); local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+
+	if Toggles.AutoReapplyGunMods and Toggles.AutoReapplyGunMods.Value and (now - lastReapplyUpdate >= 2) then
+		lastReapplyUpdate = now; reapplyGunMods()
+	end
+	if Toggles.LightingLock and Toggles.LightingLock.Value and (now - lastLockUpdate >= 2) then
+		lastLockUpdate = now
+		if Toggles.NightMode and Toggles.NightMode.Value then Lighting.ClockTime = 0 end
+		if Toggles.DayMode and Toggles.DayMode.Value then Lighting.ClockTime = 14 end
+		if Toggles.FogEffect and Toggles.FogEffect.Value then Lighting.FogStart = 0; Lighting.FogEnd = Options.FogDensity.Value end
+	end
+
+	if Toggles.Speedhack and Toggles.Speedhack.Value and humanoid and humanoid.MoveDirection.Magnitude > 0 then char:TranslateBy(humanoid.MoveDirection * Options.SpeedValue.Value * dt) end
+	if Toggles.AssistedStrafe and Toggles.AssistedStrafe.Value and root and humanoid and humanoid.MoveDirection.Magnitude > 0 then
+		local cap = Options.StrafeSpeedCap and Options.StrafeSpeedCap.Value or 28; local vel = root.AssemblyLinearVelocity; local horiz = Vector3.new(vel.X, 0, vel.Z)
+		if horiz.Magnitude > cap then root.AssemblyLinearVelocity = horiz.Unit * cap + Vector3.new(0, vel.Y, 0) end
+	end
+	if Toggles.LocalSpinVisual and Toggles.LocalSpinVisual.Value and root then root.CFrame = root.CFrame * CFrame.Angles(0, (Options.SpinSpeed and Options.SpinSpeed.Value or 12) * dt, 0) end
+	if Toggles.AntiVoidSave and Toggles.AntiVoidSave.Value and root and root.Position.Y <= -140 then root.CFrame = CFrame.new(0, 20, 0) end
+	if Toggles.ViewmodelOffsetToggle and Toggles.ViewmodelOffsetToggle.Value then
+		local vm = Camera:FindFirstChild("Arms") or Camera:FindFirstChildWhichIsA("Model")
+		if vm and vm.PrimaryPart then vm:PivotTo(vm:GetPivot() * CFrame.new(Options.VMX.Value, Options.VMY.Value, Options.VMZ.Value)) end
+	end
+
+	if Library.PanicHidden then return end
+	local guardSkip = Toggles.RenderGuard and Toggles.RenderGuard.Value and Library.Main and not Library.Main.Visible and not (Toggles.ESPShowSelf and Toggles.ESPShowSelf.Value)
+	local chOn = Toggles.CustomCrosshair and Toggles.CustomCrosshair.Value
+	if chOn and not guardSkip then
+		local c = Camera.ViewportSize * 0.5
+		local gap = 5 + ((Toggles.DynamicCrosshair and Toggles.DynamicCrosshair.Value and root) and math.clamp(root.AssemblyLinearVelocity.Magnitude * 0.35, 0, 14) or 0)
+		local len = Options.CrosshairSize and Options.CrosshairSize.Value or 10; local thick = Options.CrosshairThickness and Options.CrosshairThickness.Value or 2
+		local col = (Toggles.CrosshairColorToggle and Toggles.CrosshairColorToggle.Value and Options.CrosshairColor and Options.CrosshairColor.Value) or Color3.new(1, 1, 1)
+		local dirs = { { Vector2.new(c.X - gap - len, c.Y), Vector2.new(c.X - gap, c.Y) }, { Vector2.new(c.X + gap, c.Y), Vector2.new(c.X + gap + len, c.Y) }, { Vector2.new(c.X, c.Y - gap - len), Vector2.new(c.X, c.Y - gap) }, { Vector2.new(c.X, c.Y + gap), Vector2.new(c.X, c.Y + gap + len) } }
+		for i, line in ipairs(CrossLines) do line.Color = col; line.Thickness = thick; line.From = dirs[i][1]; line.To = dirs[i][2]; line.Visible = true end
+	else for _, line in ipairs(CrossLines) do line.Visible = false end end
+
+	local hmOn = Toggles.HitmarkerOverlay and Toggles.HitmarkerOverlay.Value and now < HitMarkerUntil
+	if hmOn then
+		local c = Camera.ViewportSize * 0.5
+		local pts = { { Vector2.new(c.X - 12, c.Y - 12), Vector2.new(c.X - 4, c.Y - 4) }, { Vector2.new(c.X + 12, c.Y - 12), Vector2.new(c.X + 4, c.Y - 4) }, { Vector2.new(c.X - 12, c.Y + 12), Vector2.new(c.X - 4, c.Y + 4) }, { Vector2.new(c.X + 12, c.Y + 12), Vector2.new(c.X + 4, c.Y + 4) } }
+		for i, l in ipairs(HitMarkerLines) do l.From = pts[i][1]; l.To = pts[i][2]; l.Visible = true end
+	else for _, l in ipairs(HitMarkerLines) do l.Visible = false end end
+
+	local radarOn = Toggles.Radar2D and Toggles.Radar2D.Value and root and not guardSkip
+	RadarBg.Visible = radarOn; RadarRing.Visible = radarOn
+	for _, d in ipairs(RadarDots) do d.Visible = false end
+	if radarOn then
+		local center = Vector2.new(90, Camera.ViewportSize.Y - 90); RadarBg.Position = center; RadarRing.Position = center
+		local maxRange = Options.RadarRange and Options.RadarRange.Value or 180; local _, yaw, _ = Camera.CFrame:ToOrientation(); local cosY, sinY = math.cos(yaw), math.sin(yaw); local idx = 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p == LocalPlayer or idx >= #RadarDots then continue end
+			local pr = p.Character and p.Character:FindFirstChild("HumanoidRootPart"); if not pr then continue end
+			local rel = pr.Position - root.Position
+			local vec = Vector2.new((rel.X * cosY - rel.Z * sinY) / maxRange * 56, (rel.X * sinY + rel.Z * cosY) / maxRange * 56)
+			if vec.Magnitude > 56 then vec = vec.Unit * 56 end
+			idx += 1; local dot = RadarDots[idx]; dot.Position = center + vec; dot.Color = (p.TeamColor == LocalPlayer.TeamColor) and Color3.fromRGB(60, 180, 255) or Color3.fromRGB(255, 60, 60); dot.Visible = true
+		end
+	end
+
+	OffscreenRing.Visible = Toggles.OffscreenRingESP and Toggles.OffscreenRingESP.Value and not guardSkip
+	if OffscreenRing.Visible then OffscreenRing.Position = Camera.ViewportSize * 0.5 end
+
+	local fps = math.floor(1 / math.max(dt, 0.001))
+	if Toggles.AutoDegradeFPS and Toggles.AutoDegradeFPS.Value and fps < 28 and Options.ESPMaxDistance.Value > 500 then
+		Options.ESPMaxDistance:SetValue(math.max(500, Options.ESPMaxDistance.Value - 250))
+	end
+
+	local hudParts = {}
+	if Toggles.FPSCounter and Toggles.FPSCounter.Value then table.insert(hudParts, "FPS: " .. fps) end
+	if Toggles.PingCounter and Toggles.PingCounter.Value then
+		if now - lastPingUpdate >= 0.5 then lastPingUpdate = now; pcall(function() cachedPing = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end) end
+		table.insert(hudParts, "PING: " .. cachedPing .. "ms")
+	end
+	if Toggles.ClockDisplay and Toggles.ClockDisplay.Value then table.insert(hudParts, os.date("%H:%M:%S")) end
+	if Toggles.KillsPerMinHUD and Toggles.KillsPerMinHUD.Value then
+		local kpm = 0; for i = #KillTimestamps, 1, -1 do if now - KillTimestamps[i] > 60 then table.remove(KillTimestamps, i) else kpm += 1 end end
+		table.insert(hudParts, "KPM: " .. kpm)
+	end
+	if Toggles.SessionStatsHUD and Toggles.SessionStatsHUD.Value then
+		local kd = SessionStats.Deaths > 0 and string.format("%.2f", SessionStats.Kills / SessionStats.Deaths) or tostring(SessionStats.Kills)
+		table.insert(hudParts, string.format("K:%d D:%d KD:%s S:%d", SessionStats.Kills, SessionStats.Deaths, kd, SessionStats.Streak))
+	end
+	if Toggles.SpeedometerHUD and Toggles.SpeedometerHUD.Value and root then table.insert(hudParts, "SPD: " .. math.floor(root.AssemblyLinearVelocity.Magnitude)) end
+	if Toggles.PlayerCountHUD and Toggles.PlayerCountHUD.Value then table.insert(hudParts, "PLR: " .. #Players:GetPlayers()) end
+	StatsLabel.Visible = #hudParts > 0
+	if StatsLabel.Visible then StatsLabel.Text = "  " .. table.concat(hudParts, " | ") end
+
+	local wmOn = Toggles.CustomWatermark and Toggles.CustomWatermark.Value
+	WatermarkLabel.Visible = wmOn
+	if wmOn then WatermarkLabel.Text = Options.WatermarkText and Options.WatermarkText.Value or "GG HUB BETA V3" end
+
+	if Toggles.RGBUI and Toggles.RGBUI.Value and (now - lastRgbUpdate >= 0.05) then
+		lastRgbUpdate = now; local col = Color3.fromHSV((now * 0.25) % 1, 0.85, 1); Library:SetAccent(col); WatermarkLabel.TextColor3 = col
+	end
+	if VisualState.WeatherFolder and VisualState.WeatherFolder.Parent then
+		local camPos = Camera.CFrame.Position + Vector3.new(0, 48, 0)
+		for _, p in ipairs(VisualState.WeatherFolder:GetChildren()) do if p:IsA("BasePart") then p.Position = camPos end end
+	end
+end)
+
+local function isPartVisible(targetPart)
+	if not (Toggles.WallCheckAim and Toggles.WallCheckAim.Value) then return true end
+	rayParams.FilterDescendantsInstances = { LocalPlayer.Character, Camera, targetPart.Parent }
+	return workspace:Raycast(Camera.CFrame.Position, targetPart.Position - Camera.CFrame.Position, rayParams) == nil
+end
+local function getAimPartName(player)
+	local mode = Options.AimPart and Options.AimPart.Value or "Head"
+	if mode == "Torso" then return "HumanoidRootPart" end
+	if mode == "Smart" then local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart"); if root and (root.Position - Camera.CFrame.Position).Magnitude > 140 then return "HumanoidRootPart" end end
+	return "Head"
+end
+local function isValidTarget(player)
+	if not player or player == LocalPlayer or player.TeamColor == LocalPlayer.TeamColor or isPlayerIgnored(player) then return false end
+	local char = player.Character; local part = char and char:FindFirstChild(getAimPartName(player)); local health = player:FindFirstChild("NRPBS") and player.NRPBS:FindFirstChild("Health")
+	return part ~= nil and (not health or health.Value > 0) and isPartVisible(part)
+end
+local function getClosestTarget(maxFov)
+	local mousePos = UserInputService:GetMouseLocation(); local bestPlayer, bestScore = nil, math.huge; local prio = Options.TargetPriority and Options.TargetPriority.Value or "Crosshair"
+	for _, player in ipairs(Players:GetPlayers()) do
+		if not isValidTarget(player) then continue end
+		local part = player.Character:FindFirstChild(getAimPartName(player)); local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position); if not onScreen then continue end
+		local dist = (Vector2.new(mousePos.X, mousePos.Y) - Vector2.new(screenPos.X, screenPos.Y)).Magnitude; if dist > maxFov then continue end
+		local score = dist
+		if prio == "Lowest HP" then local hp = player:FindFirstChild("NRPBS") and player.NRPBS:FindFirstChild("Health"); score = hp and hp.Value or dist
+		elseif prio == "Threat" then score = -(ThreatMap[player.UserId] or 0) + dist * 0.05 end
+		if score < bestScore then bestScore = score; bestPlayer = player end
+	end
+	return bestPlayer
+end
+
+local LockedTarget, LastLockTime = nil, 0
+RunService.RenderStepped:Connect(function(dt)
+	local mousePos = UserInputService:GetMouseLocation(); FOVCircle.Position = Vector2.new(mousePos.X, mousePos.Y)
+	if Library.PanicHidden or not (Toggles.AimAssist and Toggles.AimAssist.Value) then FOVCircle.Visible = false; LockedTarget = nil; return end
+	FOVCircle.Visible = Toggles.FOVCircleAimAssist.Value
+	if not Options.AimAssistKey:GetState() then LockedTarget = nil; return end
+	local candidate = getClosestTarget(Options.AimAssistFOV.Value)
+	if candidate then LockedTarget = candidate; LastLockTime = os.clock()
+	elseif not (Toggles.StickyGraceAim and Toggles.StickyGraceAim.Value and (os.clock() - LastLockTime) <= (Options.StickyGraceSec and Options.StickyGraceSec.Value or 0.25)) then LockedTarget = nil end
+	if not LockedTarget or not LockedTarget.Character then return end
+	local targetPart = LockedTarget.Character:FindFirstChild(getAimPartName(LockedTarget)); if not targetPart then LockedTarget = nil; return end
+	local desired = CFrame.lookAt(Camera.CFrame.Position, targetPart.Position); local smooth = Options.AimAssistSmoothing.Value
+	Camera.CFrame = smooth <= 0 and desired or Camera.CFrame:Lerp(desired, math.clamp(dt / math.max(smooth, 0.01), 0, 1))
+end)
+
+local lastTriggerShot = 0
+task.spawn(function()
+	while true do
+		task.wait()
+		if not (Toggles.Triggerbot and Toggles.Triggerbot.Value) or UserInputService:GetFocusedTextBox() then continue end
+		local now = os.clock(); local cd = (Options.TriggerCooldownMs and Options.TriggerCooldownMs.Value or 40) / 1000
+		if now - lastTriggerShot < cd then continue end
+		rayParams.FilterDescendantsInstances = { LocalPlayer.Character, Camera }
+		local result = workspace:Raycast(Camera.CFrame.Position, Camera.CFrame.LookVector * 10000, rayParams)
+		if not result or not result.Instance then continue end
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player ~= LocalPlayer and player.TeamColor ~= LocalPlayer.TeamColor and not isPlayerIgnored(player) and player.Character and result.Instance:IsDescendantOf(player.Character) then
+				local delayMs = (Options.TriggerDelayMs and Options.TriggerDelayMs.Value or 15) / 1000
+				if delayMs > 0 then task.wait(delayMs) end
+				local center = Camera.ViewportSize * 0.5
+				VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, true, nil, 0); task.wait(); VirtualInputManager:SendMouseButtonEvent(center.X, center.Y, 0, false, nil, 0)
+				lastTriggerShot = os.clock(); HitMarkerUntil = os.clock() + 0.14; ThreatMap[player.UserId] = (ThreatMap[player.UserId] or 0) + 1; break
+			end
+		end
+	end
+end)
+
+local ESPCleanups = {}
+local function newLine(t) local l = Drawing.new("Line"); l.Visible = false; l.Thickness = t or 2; l.Transparency = 1; return l end
+local function newSquare(t, f, c) local s = Drawing.new("Square"); s.Visible = false; s.Thickness = t or 1; s.Filled = f or false; s.Color = c or Color3.new(1, 1, 1); return s end
+local function newText(sz, c) local t = Drawing.new("Text"); t.Visible = false; t.Center = true; t.Outline = true; t.Size = sz or 14; t.Color = c or Color3.new(1, 1, 1); return t end
+
+local function attachESP(player)
+	if ESPCleanups[player] then return end
+	local line = newLine(2); local boxOuter, boxInner, boxFill = newSquare(3, false, Color3.new(0,0,0)), newSquare(1, false, Color3.new(1,1,1)), newSquare(1, true, Color3.new(1,1,1))
+	boxFill.Transparency = 0.15; local corners = {}; for i = 1, 8 do corners[i] = newLine(2) end
+	local hpBg, hpBar = newSquare(1, true, Color3.new(0,0,0)), newSquare(1, true, Color3.fromRGB(0,255,0))
+	local nameText, infoText = newText(14, Color3.new(1,1,1)), newText(12, Color3.fromRGB(220,220,220))
+	local headDot = Drawing.new("Circle"); headDot.Visible = false; headDot.Filled = true; headDot.NumSides = 16
+	local arrow = Drawing.new("Triangle"); arrow.Visible = false; arrow.Filled = true
+	local bones = {}; for i = 1, 5 do bones[i] = newLine(1.5) end
+	local highlight = Instance.new("Highlight"); highlight.Name = "GGHUB_Chams"; highlight.Enabled = false
+	local drawings = { line, boxOuter, boxInner, boxFill, hpBg, hpBar, nameText, infoText, headDot, arrow }
+	for _, c in ipairs(corners) do table.insert(drawings, c) end; for _, b in ipairs(bones) do table.insert(drawings, b) end
+
+	local function hideAll() for _, d in ipairs(drawings) do d.Visible = false end; highlight.Enabled = false end
+
+	local conn = RunService.RenderStepped:Connect(function()
+		local isSelf = player == LocalPlayer
+		if Library.PanicHidden or not player.Parent or (isSelf and not Toggles.ESPShowSelf.Value) then
+			hideAll()
+			if not player.Parent then for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end; highlight:Destroy(); ESPCleanups[player] = nil end
+			return
+		end
+		local char = player.Character; local root = char and char:FindFirstChild("HumanoidRootPart"); local head = char and char:FindFirstChild("Head"); local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		if not (root and head) then hideAll(); return end
+		local dist = (Camera.CFrame.Position - root.Position).Magnitude; if dist > Options.ESPMaxDistance.Value then hideAll(); return end
+
+		local sameTeam = not isSelf and (player.TeamColor == LocalPlayer.TeamColor)
+		local espColor = player.TeamColor.Color
+		if Toggles.DistanceColorESP and Toggles.DistanceColorESP.Value then
+			local t = math.clamp(dist / math.max(Options.ESPMaxDistance.Value, 1), 0, 1)
+			espColor = Color3.fromRGB(255 * (1 - t), 255 * t, 40)
+		end
+		local thickness, textSize = Options.ESPThickness.Value, Options.ESPTextSize.Value
+
+		if Toggles.ChamsHighlight.Value and not (Toggles.BoxesTeamCheck.Value and sameTeam) then
+			highlight.Adornee = char; highlight.Parent = char; highlight.FillColor = Options.ChamsFillColor.Value; highlight.OutlineColor = Options.ChamsOutlineColor.Value; highlight.FillTransparency = 0.5; highlight.OutlineTransparency = 0; highlight.Enabled = true
+		else highlight.Enabled = false end
+
+		local rootPos, onScreen = Camera:WorldToViewportPoint(root.Position); local centerScreen = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+		if Toggles.OutOfFOVArrows.Value and not onScreen and not sameTeam then
+			local dir = Vector2.new(rootPos.X, rootPos.Y) - centerScreen; if dir.Magnitude < 1 then dir = Vector2.new(0, -1) end; dir = dir.Unit
+			local tip = centerScreen + dir * 130; local perp = Vector2.new(-dir.Y, dir.X) * 9
+			arrow.Color = espColor; arrow.PointA = tip; arrow.PointB = tip - dir * 18 + perp; arrow.PointC = tip - dir * 18 - perp; arrow.Visible = true
+		else arrow.Visible = false end
+
+		if not onScreen then
+			line.Visible = false; boxOuter.Visible = false; boxInner.Visible = false; boxFill.Visible = false; hpBg.Visible = false; hpBar.Visible = false; nameText.Visible = false; infoText.Visible = false; headDot.Visible = false
+			for _, c in ipairs(corners) do c.Visible = false end; for _, b in ipairs(bones) do b.Visible = false end; return
+		end
+
+		if Toggles.Tracers.Value and not (Toggles.TracersTeamCheck.Value and sameTeam) then
+			local mode = Options.TracersPosition.Value; local yOrigin = mode == "Top" and 0 or (mode == "Center" and Camera.ViewportSize.Y * 0.5 or Camera.ViewportSize.Y)
+			line.Thickness = thickness; line.Color = espColor; line.From = Vector2.new(centerScreen.X, yOrigin); line.To = Vector2.new(rootPos.X, rootPos.Y); line.Visible = true
+		else line.Visible = false end
+
+		local topPos = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0)); local bottomPos = Camera:WorldToViewportPoint(head.Position - Vector3.new(0, 3, 0))
+		local width = math.clamp(1000 / math.max(rootPos.Z, 1), 8, 250); local height = math.max(bottomPos.Y - topPos.Y, 10)
+		local size, origin = Vector2.new(width, height), Vector2.new(rootPos.X - width * 0.5, rootPos.Y - height * 0.5)
+
+		local showBox = Toggles.Boxes.Value and not (Toggles.BoxesTeamCheck.Value and sameTeam)
+		boxOuter.Visible = showBox and not Toggles.CornerBoxes.Value; boxInner.Visible = showBox and not Toggles.CornerBoxes.Value
+		if boxInner.Visible then boxOuter.Size = size; boxOuter.Position = origin; boxInner.Color = espColor; boxInner.Size = size; boxInner.Position = origin end
+		boxFill.Visible = showBox and Toggles.FilledBoxes.Value; if boxFill.Visible then boxFill.Color = espColor; boxFill.Size = size; boxFill.Position = origin end
+
+		local showCorners = Toggles.CornerBoxes.Value and not (Toggles.BoxesTeamCheck.Value and sameTeam)
+		for _, c in ipairs(corners) do c.Visible = showCorners; c.Color = espColor; c.Thickness = thickness end
+		if showCorners then
+			local len = math.min(width, height) * 0.25; local x0, y0, x1, y1 = origin.X, origin.Y, origin.X + width, origin.Y + height
+			corners[1].From = Vector2.new(x0, y0); corners[1].To = Vector2.new(x0 + len, y0); corners[2].From = Vector2.new(x0, y0); corners[2].To = Vector2.new(x0, y0 + len)
+			corners[3].From = Vector2.new(x1, y0); corners[3].To = Vector2.new(x1 - len, y0); corners[4].From = Vector2.new(x1, y0); corners[4].To = Vector2.new(x1, y0 + len)
+			corners[5].From = Vector2.new(x0, y1); corners[5].To = Vector2.new(x0 + len, y1); corners[6].From = Vector2.new(x0, y1); corners[6].To = Vector2.new(x0, y1 - len)
+			corners[7].From = Vector2.new(x1, y1); corners[7].To = Vector2.new(x1 - len, y1); corners[8].From = Vector2.new(x1, y1); corners[8].To = Vector2.new(x1, y1 - len)
+		end
+
+		local hpVal = player:FindFirstChild("NRPBS") and player.NRPBS:FindFirstChild("Health") and player.NRPBS.Health.Value or (humanoid and humanoid.Health) or 100
+		local hpMax = (humanoid and humanoid.MaxHealth > 0) and humanoid.MaxHealth or 100; local ratio = math.clamp(hpVal / hpMax, 0, 1)
+		if Toggles.HealthBar.Value and not sameTeam then
+			hpBg.Size = Vector2.new(4, height); hpBg.Position = Vector2.new(origin.X - 7, origin.Y); hpBg.Visible = true
+			hpBar.Size = Vector2.new(2, math.max(height * ratio, 1)); hpBar.Position = Vector2.new(origin.X - 6, origin.Y + height * (1 - ratio)); hpBar.Color = Color3.fromRGB(255 * (1 - ratio), 255 * ratio, 0); hpBar.Visible = true
+		else hpBg.Visible = false; hpBar.Visible = false end
+
+		if Toggles.NameESP.Value and not sameTeam then
+			nameText.Text = player.DisplayName ~= "" and player.DisplayName or player.Name; nameText.Size = textSize; nameText.Color = Options.NameColor.Value; nameText.Position = Vector2.new(origin.X + width * 0.5, origin.Y - textSize - 2); nameText.Visible = true
+		else nameText.Visible = false end
+
+		local parts = {}
+		if Toggles.DistanceESP.Value then table.insert(parts, string.format("%dm", math.floor(dist))) end
+		if Toggles.HealthText.Value then table.insert(parts, string.format("%dHP", math.floor(hpVal))) end
+		if Toggles.TeamESP.Value and player.Team then table.insert(parts, player.Team.Name) end
+		if Toggles.WeaponESP.Value then local tool = char:FindFirstChildOfClass("Tool"); if tool then table.insert(parts, tool.Name) end end
+		if Toggles.SoundIndicators and Toggles.SoundIndicators.Value and root.AssemblyLinearVelocity.Magnitude > 14 then table.insert(parts, "SND") end
+		if #parts > 0 and not sameTeam then infoText.Text = table.concat(parts, " | "); infoText.Size = math.max(textSize - 2, 10); infoText.Position = Vector2.new(origin.X + width * 0.5, origin.Y + height + 2); infoText.Visible = true
+		else infoText.Visible = false end
+
+		if Toggles.HeadDot.Value and not sameTeam then
+			local hPos, hOn = Camera:WorldToViewportPoint(head.Position); headDot.Visible = hOn
+			if hOn then headDot.Color = Options.HeadDotColor.Value; headDot.Position = Vector2.new(hPos.X, hPos.Y); headDot.Radius = math.clamp(45 / math.max(hPos.Z, 1), 2, 8) end
+		else headDot.Visible = false end
+
+		local showSkel = Toggles.SkeletonESP.Value and not sameTeam
+		for _, b in ipairs(bones) do b.Visible = false; b.Color = Options.SkeletonColor.Value; b.Thickness = thickness end
+		if showSkel then
+			local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"); local lArm = char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm"); local rArm = char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm"); local lLeg = char:FindFirstChild("LeftUpperLeg") or char:FindFirstChild("Left Leg"); local rLeg = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")
+			local pairsList = { { head, torso }, { torso, lArm }, { torso, rArm }, { torso, lLeg }, { torso, rLeg } }
+			for i, pair in ipairs(pairsList) do
+				local a, b = pair[1], pair[2]; if a and b then local pA, onA = Camera:WorldToViewportPoint(a.Position); local pB, onB = Camera:WorldToViewportPoint(b.Position); if onA and onB then bones[i].From = Vector2.new(pA.X, pA.Y); bones[i].To = Vector2.new(pB.X, pB.Y); bones[i].Visible = true end end
+			end
+		end
+	end)
+
+	ESPCleanups[player] = function() conn:Disconnect(); for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end; highlight:Destroy() end
+end
+
+for _, player in ipairs(Players:GetPlayers()) do attachESP(player) end
+Players.PlayerAdded:Connect(attachESP)
+LocalPlayer.CharacterAdded:Connect(function(char)
+	SessionStats.Deaths += 1; SessionStats.Streak = 0
+	table.clear(VisualState.CharSaved); table.clear(VisualState.WeaponSaved)
+	task.wait(0.5); applyCharacterVisuals(); reapplyGunMods()
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then hum.Died:Connect(function() SessionStats.Deaths += 1; SessionStats.Streak = 0 end) end
+end)
+
+local MenuBox = Tabs.UI:AddLeftGroupbox("Menu & Mobile QoL")
+MenuBox:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", { Default = "RightShift", NoUI = true, Text = "Menu keybind" })
+MenuBox:AddLabel("Panic bind"):AddKeyPicker("PanicKeybind", { Default = "End", NoUI = true, Text = "Panic keybind", Callback = function() setPanic(not Library.PanicHidden) end })
+MenuBox:AddToggle("KeybindList", { Text = "Keybind List", Default = false, Callback = function(v) Library.KeybindFrame.Visible = v end })
+MenuBox:AddSlider("FloatBtnSize", { Text = "GG Button Size", Default = 38, Min = 28, Max = 64, Rounding = 0, Callback = function(v) if Library.FloatButton then Library.FloatButton.Size = UDim2.fromOffset(v, v) end end })
+MenuBox:AddToggle("LockFloatBtn", { Text = "Lock GG Button", Callback = function(v) Library.FloatLock = v end })
+MenuBox:AddButton("Profile: Legit", function() Options.TargetPriority:SetValue("Visible Only"); Options.AimAssistSmoothing:SetValue(0.35); Toggles.KillAll:SetValue(false) end)
+MenuBox:AddButton("Profile: Rage", function() Options.TargetPriority:SetValue("Lowest HP"); Options.AimAssistSmoothing:SetValue(0.05); Toggles.KillAll:SetValue(true) end)
+MenuBox:AddButton("Panic Hide/Show", function() setPanic(not Library.PanicHidden) end)
+MenuBox:AddButton("Unload", function()
+	ConfigSlots["_autosave"] = exportConfigString()
+	FOVCircle:Remove(); RadarBg:Remove(); RadarRing:Remove(); OffscreenRing:Remove()
+	for _, d in ipairs(RadarDots) do pcall(function() d:Remove() end) end
+	for _, l in ipairs(CrossLines) do pcall(function() l:Remove() end) end
+	for _, l in ipairs(HitMarkerLines) do pcall(function() l:Remove() end) end
+	for _, cleanup in pairs(ESPCleanups) do pcall(cleanup) end
+	table.clear(ESPCleanups)
+	if VisualState.WeatherFolder then pcall(function() VisualState.WeatherFolder:Destroy() end) end
+	if HudGui then pcall(function() HudGui:Destroy() end) end
+	restoreSky()
+	for k, v in pairs(VisualState.OrigLighting) do Lighting[k] = v end
+	Library:Unload()
+end)
+Library.ToggleKeybind = Options.MenuKeybind
+
+local CfgBox = Tabs.UI:AddRightGroupbox("Config Manager")
+CfgBox:AddInput("ConfigSlotName", { Text = "Slot Name", Default = "default", Placeholder = "nombre...", Callback = set("ConfigSlotName") })
+CfgBox:AddButton("Save Slot", function() local name = (Options.ConfigSlotName and Options.ConfigSlotName.Value ~= "" and Options.ConfigSlotName.Value) or "default"; ConfigSlots[name] = exportConfigString(); Library:Notify("Guardado: " .. name, 2) end)
+CfgBox:AddButton("Load Slot", function() local name = (Options.ConfigSlotName and Options.ConfigSlotName.Value ~= "" and Options.ConfigSlotName.Value) or "default"; if ConfigSlots[name] then importConfigString(ConfigSlots[name]) else Library:Notify("Slot vacio", 2) end end)
+CfgBox:AddButton("Restore Backup", function() if ConfigSlots["_backup"] then importConfigString(ConfigSlots["_backup"]) else Library:Notify("Sin backup", 2) end end)
+CfgBox:AddButton("Delete Slot", function() local name = (Options.ConfigSlotName and Options.ConfigSlotName.Value ~= "" and Options.ConfigSlotName.Value) or "default"; ConfigSlots[name] = nil; Library:Notify("Borrado: " .. name, 2) end)
+CfgBox:AddInput("ConfigStringIO", { Text = "Config JSON", Default = "", Placeholder = "pegar o copiar JSON...", Callback = set("ConfigStringIO") })
+CfgBox:AddButton("Copy Config String", function() local raw = exportConfigString(); if Options.ConfigStringIO then Options.ConfigStringIO:SetValue(raw) end; pcall(function() if setclipboard then setclipboard(raw) end end); Library:Notify("Config copiada", 2) end)
+CfgBox:AddButton("Load Config String", function() if Options.ConfigStringIO and Options.ConfigStringIO.Value ~= "" then importConfigString(Options.ConfigStringIO.Value) end end)
+
+ThemeManager:SetLibrary(Library); ThemeManager:SetFolder("UEConfigs"); ThemeManager:ApplyToTab(Tabs.UI)
+SaveManager:SetLibrary(Library); SaveManager:IgnoreThemeSettings(); SaveManager:SetFolder("UEConfigs"); SaveManager:LoadAutoloadConfig()
+
+env.UE = { Library = Library, Config = Config, Window = Window, Tabs = Tabs, Options = Options, Toggles = Toggles }
+Library:Notify("GG HUB BETA V3 - discord.gg/UAWr8dK2g", 4)
+]==]
+local __g = (getgenv and getgenv()) or _G
+__g.UE_SRC = SRC
+local __f, __e = loadstring(SRC)
+if not __f then warn("[GGHUB] " .. tostring(__e)) return end
+__f()
