@@ -1,3 +1,16 @@
+--[[
+    GG HUB - KEY SYSTEM
+    Azul / negro, letras pixel blancas neon, 25 animaciones, 19 sonidos generados.
+    Validacion local con key unica, auto-copy Discord + Kick en fallo, y ejecucion de SRC.
+]]
+
+local DISCORD = "https://discord.gg/sGNcGXGb4"
+local VALID_KEY = "OQEHQHWOORGQJWROPAPWI2H3011YFBQPPQWBQBWBEVQJWLIFHQKEFÑIQGWVWBDLQOWHVEÑQPWBE"
+local FOLDER = "GGHub"
+local KEY_FILE = FOLDER .. "/key.txt"
+local MIN_LOAD_TIME = 2.6                            -- segundos minimos de la pantalla "verificando key"
+local VOLUME = 0.6
+
 local SRC = [==[
 local __env = (getgenv and getgenv()) or _G
 if __env.UE and __env.UE.Library then pcall(function() __env.UE.Library:Unload() end) end
@@ -105,7 +118,7 @@ local function BuildUE()
 		return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
 	end
 	local function isMove(i)
-		return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType.Touch
+		return i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch
 	end
 	local function dragArea(frame, fn)
 		local active = false
@@ -1348,7 +1361,7 @@ Instance.new("UIStroke", StatsLabel).Color = Color3.fromRGB(58, 58, 58)
 
 local WatermarkLabel = Instance.new("TextLabel")
 WatermarkLabel.Size = UDim2.fromOffset(380, 24); WatermarkLabel.Position = UDim2.new(1, -392, 0, 12); WatermarkLabel.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
-WatermarkLabel.BackgroundTransparency = 0.25; WatermarkLabel.TextColor3 = Color3.fromRGB(232, 232, 232); WatermarkLabel.Font = Enum.Font.Code; WatermarkLabel.TextSize = 14
+WatermarkLabel.BackgroundTransparency = 0.25; WatermarkLabel.TextColor3 = Color3.fromRGB(232, 232, 232); StatsLabel.Font = Enum.Font.Code; WatermarkLabel.TextSize = 14
 WatermarkLabel.Visible = false; WatermarkLabel.Parent = HudGui
 Instance.new("UIStroke", WatermarkLabel).Color = Color3.fromRGB(215, 215, 215)
 
@@ -1932,8 +1945,651 @@ SaveManager:LoadAutoloadConfig()
 env.UE = { Library = Library, Config = Config, Window = Window, Tabs = Tabs, Options = Options, Toggles = Toggles }
 Library:Notify("GG HUB BETA V3 - discord.gg/UAWr8dK2g", 4)
 ]==]
-local __g = (getgenv and getgenv()) or _G
-__g.UE_SRC = SRC
-local __f, __e = loadstring(SRC)
-if not __f then warn("[GGHUB] " .. tostring(__e)) return end
-__f()
+
+-- ================================================================ servicios
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local LocalPlayer = Players.LocalPlayer
+
+local genv = (getgenv and getgenv()) or _G
+if genv.GGKeySystem and genv.GGKeySystem.Destroy then
+    pcall(genv.GGKeySystem.Destroy)
+end
+
+local function safe(f, ...)
+    local ok, a, b = pcall(f, ...)
+    if ok then return a, b end
+    return nil
+end
+
+local function copyDiscord()
+    local copyFn = setclipboard or toclipboard or (syn and syn.write_clipboard)
+    if type(copyFn) == "function" then
+        local ok = pcall(copyFn, DISCORD)
+        if ok then return true end
+    end
+    return false
+end
+
+local function runHubSource()
+    genv.UE_SRC = SRC
+    local fn, err = loadstring(SRC)
+    if not fn then
+        warn("[GGHUB] " .. tostring(err))
+        return
+    end
+    local ok, rerr = pcall(fn)
+    if not ok then
+        warn("[GGHUB] " .. tostring(rerr))
+    end
+end
+
+-- ================================================================ paleta
+local BG = Color3.fromRGB(3, 5, 16)
+local PANEL = Color3.fromRGB(6, 12, 34)
+local PANEL_HI = Color3.fromRGB(0, 40, 110)
+local BLUE = Color3.fromRGB(0, 110, 255)
+local NEON = Color3.fromRGB(60, 170, 255)
+local WHITE = Color3.fromRGB(255, 255, 255)
+local RED = Color3.fromRGB(255, 70, 90)
+local GREEN = Color3.fromRGB(80, 255, 170)
+local PIXEL = Enum.Font.Arcade
+
+-- ================================================================ sonidos (WAV generados)
+local RATE = 22050
+local SOUND_DEFS = {
+    click   = { { 880, 660, 0.06, "square", 0.5 } },
+    hover   = { { 1300, 1500, 0.035, "sine", 0.35 } },
+    type    = { { 1700, 1500, 0.022, "square", 0.3 } },
+    open    = { { 250, 1000, 0.32, "saw", 0.45 } },
+    close   = { { 900, 200, 0.28, "saw", 0.45 } },
+    copy    = { { 1046, 1046, 0.07, "square", 0.45 }, { 1568, 1568, 0.12, "square", 0.45 } },
+    boot    = { { 196, 196, 0.08, "square", 0.45 }, { 294, 294, 0.08, "square", 0.45 }, { 392, 392, 0.08, "square", 0.45 }, { 587, 587, 0.16, "square", 0.45 } },
+    tick    = { { 2200, 2200, 0.018, "square", 0.25 } },
+    scan    = { { 200, 1800, 0.45, "saw", 0.3 } },
+    ping    = { { 1568, 1568, 0.3, "sine", 0.5 } },
+    success = { { 523, 523, 0.09, "square", 0.45 }, { 659, 659, 0.09, "square", 0.45 }, { 784, 784, 0.09, "square", 0.45 }, { 1047, 1047, 0.3, "square", 0.5 } },
+    error   = { { 180, 100, 0.38, "square", 0.55 } },
+    deny    = { { 130, 130, 0.12, "saw", 0.55 }, { 0, 0, 0.04, "sine", 0 }, { 110, 110, 0.18, "saw", 0.55 } },
+    warn    = { { 880, 880, 0.1, "square", 0.45 }, { 0, 0, 0.05, "sine", 0 }, { 880, 880, 0.1, "square", 0.45 } },
+    glitch  = { { 0, 0, 0.22, "noise", 0.5 } },
+    kick    = { { 500, 40, 0.7, "saw", 0.6 }, { 0, 0, 0.25, "noise", 0.5 } },
+    swoosh  = { { 0, 0, 0.3, "noise", 0.35 } },
+    confirm = { { 660, 660, 0.08, "square", 0.45 }, { 990, 990, 0.16, "square", 0.45 } },
+    hum     = { { 55, 55, 1.0, "hum", 0.28 } },
+}
+local SOUND_FALLBACK = {
+    click = "rbxasset://sounds/button.wav", hover = "rbxasset://sounds/switch.wav",
+    type = "rbxasset://sounds/switch.wav", open = "rbxasset://sounds/electronicpingshort.wav",
+    close = "rbxasset://sounds/electronicpingshort.wav", copy = "rbxasset://sounds/button.wav",
+    boot = "rbxasset://sounds/electronicpingshort.wav", tick = "rbxasset://sounds/switch.wav",
+    scan = "rbxasset://sounds/electronicpingshort.wav", ping = "rbxasset://sounds/electronicpingshort.wav",
+    success = "rbxasset://sounds/electronicpingshort.wav", error = "rbxasset://sounds/button.wav",
+    deny = "rbxasset://sounds/button.wav", warn = "rbxasset://sounds/button.wav",
+    glitch = "rbxasset://sounds/switch.wav", kick = "rbxasset://sounds/button.wav",
+    swoosh = "rbxasset://sounds/switch.wav", confirm = "rbxasset://sounds/electronicpingshort.wav",
+}
+
+local function buildWav(def)
+    local samples = {}
+    local n = 0
+    local seed = 12345
+    for _, seg in ipairs(def) do
+        local f0, f1, dur, wave, vol = seg[1], seg[2], seg[3], seg[4], seg[5]
+        local count = math.floor(dur * RATE)
+        local phase = 0
+        for i = 0, count - 1 do
+            local t = i / count
+            local f = f0 + (f1 - f0) * t
+            phase = phase + f / RATE
+            local frac = phase - math.floor(phase)
+            local v
+            if wave == "sine" then
+                v = math.sin(2 * math.pi * phase)
+            elseif wave == "square" then
+                v = frac < 0.5 and 1 or -1
+            elseif wave == "saw" then
+                v = frac * 2 - 1
+            elseif wave == "hum" then
+                v = math.sin(2 * math.pi * phase) * 0.7 + math.sin(2 * math.pi * phase * 2) * 0.3
+            else
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                v = (seed / 1073741824) - 1
+            end
+            local env
+            if wave == "hum" then
+                env = 1
+            else
+                local atk = math.min(1, i / (RATE * 0.003))
+                env = atk * (1 - t) ^ 1.4
+            end
+            local s = math.floor(v * env * vol * 32000)
+            if s > 32767 then s = 32767 elseif s < -32768 then s = -32768 end
+            n = n + 1
+            samples[n] = string.pack("<i2", s)
+        end
+    end
+    local data = table.concat(samples)
+    local header = "RIFF" .. string.pack("<I4", 36 + #data) .. "WAVEfmt " .. string.pack("<I4I2I2I4I4I2I2", 16, 1, 1, RATE, RATE * 2, 2, 16) .. "data" .. string.pack("<I4", #data)
+    return header .. data
+end
+
+local SoundIds = {}
+local canCustom = (writefile ~= nil) and (getcustomasset ~= nil or getsynasset ~= nil)
+if canCustom then
+    safe(function()
+        if isfolder and not isfolder(FOLDER) then makefolder(FOLDER) end
+        if isfolder and not isfolder(FOLDER .. "/snd") then makefolder(FOLDER .. "/snd") end
+    end)
+    for name, def in pairs(SOUND_DEFS) do
+        local ok, id = pcall(function()
+            local path = FOLDER .. "/snd/ks_" .. name .. ".wav"
+            if not (isfile and isfile(path)) then
+                writefile(path, buildWav(def))
+            end
+            return (getcustomasset or getsynasset)(path)
+        end)
+        if ok and id then SoundIds[name] = id end
+    end
+end
+for name, fb in pairs(SOUND_FALLBACK) do
+    if not SoundIds[name] then SoundIds[name] = fb end
+end
+
+-- ================================================================ GUI base
+local function mk(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props or {}) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+
+local function guiParent()
+    local p = safe(function() if gethui then return gethui() end end)
+    if p then return p end
+    p = safe(function() return game:GetService("CoreGui") end)
+    if p then
+        local ok = pcall(function() local t = Instance.new("Folder"); t.Parent = p; t:Destroy() end)
+        if ok then return p end
+    end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local Gui = mk("ScreenGui", {
+    Name = "GGKeySystem", ResetOnSpawn = false, IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 9999,
+})
+safe(function() if syn and syn.protect_gui then syn.protect_gui(Gui) end end)
+Gui.Parent = guiParent()
+
+local alive = true
+
+local function sfx(name, vol, speed)
+    if not alive then return end
+    local id = SoundIds[name]
+    if not id then return end
+    local s = mk("Sound", { SoundId = id, Volume = (vol or 1) * VOLUME, PlaybackSpeed = speed or 1 }, Gui)
+    pcall(function() s:Play() end)
+    Debris:AddItem(s, 4)
+end
+
+local hum
+local function startHum()
+    if hum or not SoundIds.hum then return end
+    hum = mk("Sound", { SoundId = SoundIds.hum, Volume = 0.0, Looped = true }, Gui)
+    pcall(function() hum:Play() end)
+    TweenService:Create(hum, TweenInfo.new(1.2), { Volume = 0.25 * VOLUME }):Play()
+end
+local function stopHum()
+    if not hum then return end
+    local h = hum
+    hum = nil
+    TweenService:Create(h, TweenInfo.new(0.6), { Volume = 0 }):Play()
+    Debris:AddItem(h, 0.8)
+end
+
+local function tw(obj, t, props, style, dir)
+    local tween = TweenService:Create(obj, TweenInfo.new(t, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out), props)
+    tween:Play()
+    return tween
+end
+
+-- ================================================================ ventana
+local W, H = 380, 300
+local function viewScale()
+    local cam = workspace.CurrentCamera
+    if not cam then return 1 end
+    local vs = cam.ViewportSize
+    local s = math.min(vs.X / (W + 40), vs.Y / (H + 40), 1.6)
+    if s < 0.5 then s = 0.5 end
+    return s
+end
+local VP = viewScale()
+local CENTER = UDim2.fromScale(0.5, 0.5)
+
+local Backdrop = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0 }, Gui)
+
+local Root = mk("Frame", {
+    AnchorPoint = Vector2.new(0.5, 0.5), Position = CENTER, Size = UDim2.fromOffset(W, H),
+    BackgroundColor3 = BG, BorderSizePixel = 0, ClipsDescendants = true,
+}, Backdrop)
+local RootScale = mk("UIScale", { Scale = VP }, Root)
+local Glow = mk("UIStroke", { Color = NEON, Thickness = 3, Transparency = 0.1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, Root)
+
+local Main = mk("CanvasGroup", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BG, BorderSizePixel = 0, GroupTransparency = 0 }, Root)
+
+local CELL = 38
+local Grid = mk("Frame", { Size = UDim2.fromOffset(W, H + CELL), Position = UDim2.fromOffset(0, -CELL), BackgroundTransparency = 1, ZIndex = 1 }, Main)
+for x = 0, W, CELL do
+    mk("Frame", { Size = UDim2.fromOffset(1, H + CELL), Position = UDim2.fromOffset(x, 0), BackgroundColor3 = BLUE, BackgroundTransparency = 0.88, BorderSizePixel = 0, ZIndex = 1 }, Grid)
+end
+for y = 0, H + CELL, CELL do
+    mk("Frame", { Size = UDim2.fromOffset(W, 1), Position = UDim2.fromOffset(0, y), BackgroundColor3 = BLUE, BackgroundTransparency = 0.88, BorderSizePixel = 0, ZIndex = 1 }, Grid)
+end
+
+mk("Frame", { Size = UDim2.new(1, 0, 0, 4), BackgroundColor3 = BLUE, BorderSizePixel = 0, ZIndex = 3 }, Main)
+mk("Frame", { Size = UDim2.new(1, 0, 0, 4), Position = UDim2.new(0, 0, 1, -4), BackgroundColor3 = BLUE, BorderSizePixel = 0, ZIndex = 3 }, Main)
+
+local Particles = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 2 }, Main)
+local Scan = mk("Frame", { Size = UDim2.new(1, 0, 0, 2), Position = UDim2.fromOffset(0, -4), BackgroundColor3 = NEON, BackgroundTransparency = 0.7, BorderSizePixel = 0, ZIndex = 9 }, Main)
+
+local Title = mk("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 44), Position = UDim2.fromOffset(0, 18), BackgroundTransparency = 1,
+    Text = "", Font = PIXEL, TextSize = 34, TextColor3 = WHITE, ZIndex = 5,
+}, Main)
+local TitleStroke = mk("UIStroke", { Color = NEON, Thickness = 2, Transparency = 0.1 }, Title)
+local Sub = mk("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 62), BackgroundTransparency = 1,
+    Text = "GG HUB", Font = PIXEL, TextSize = 14, TextColor3 = NEON, TextTransparency = 1, ZIndex = 5,
+}, Main)
+
+local InputFrame = mk("Frame", { Size = UDim2.fromOffset(300, 42), Position = UDim2.fromOffset(40, 96), BackgroundColor3 = PANEL, BorderSizePixel = 0, ZIndex = 5 }, Main)
+local InputStroke = mk("UIStroke", { Color = BLUE, Thickness = 2 }, InputFrame)
+local Box = mk("TextBox", {
+    Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(8, 0), BackgroundTransparency = 1,
+    Text = "", PlaceholderText = "ENTER KEY_", PlaceholderColor3 = Color3.fromRGB(70, 110, 190),
+    Font = PIXEL, TextSize = 18, TextColor3 = WHITE, ClearTextOnFocus = false, ZIndex = 6,
+}, InputFrame)
+mk("UIStroke", { Color = NEON, Thickness = 1, Transparency = 0.5 }, Box)
+
+local function makeButton(text, pos, cb)
+    local b = mk("TextButton", { Size = UDim2.fromOffset(144, 44), Position = pos, BackgroundColor3 = PANEL, Text = "", AutoButtonColor = false, BorderSizePixel = 0, ZIndex = 5 }, Main)
+    local st = mk("UIStroke", { Color = BLUE, Thickness = 2 }, b)
+    local sc = mk("UIScale", { Scale = 1 }, b)
+    local lbl = mk("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = text, Font = PIXEL, TextSize = 18, TextColor3 = WHITE, ZIndex = 7 }, b)
+    mk("UIStroke", { Color = NEON, Thickness = 1, Transparency = 0.3 }, lbl)
+    local flash = mk("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = 8 }, b)
+    local pulse
+    b.MouseEnter:Connect(function()
+        sfx("hover")
+        tw(b, 0.15, { BackgroundColor3 = PANEL_HI })
+        tw(sc, 0.15, { Scale = 1.05 })
+        st.Color = NEON
+        pulse = TweenService:Create(st, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Thickness = 4 })
+        pulse:Play()
+    end)
+    b.MouseLeave:Connect(function()
+        if pulse then pulse:Cancel(); pulse = nil end
+        tw(b, 0.2, { BackgroundColor3 = PANEL })
+        tw(sc, 0.2, { Scale = 1 })
+        tw(st, 0.2, { Thickness = 2 })
+        st.Color = BLUE
+    end)
+    b.MouseButton1Down:Connect(function() tw(sc, 0.08, { Scale = 0.94 }) end)
+    b.Activated:Connect(function()
+        sfx("click")
+        flash.BackgroundTransparency = 0.2
+        tw(flash, 0.3, { BackgroundTransparency = 1 })
+        tw(sc, 0.12, { Scale = 1.05 })
+        cb()
+    end)
+    return b
+end
+
+local Status = mk("TextLabel", {
+    Size = UDim2.new(1, -40, 0, 36), Position = UDim2.fromOffset(20, 214), BackgroundTransparency = 1,
+    Text = "", Font = PIXEL, TextSize = 14, TextColor3 = NEON, TextWrapped = true, ZIndex = 5,
+}, Main)
+mk("UIStroke", { Color = BLUE, Thickness = 1, Transparency = 0.4 }, Status)
+local Foot = mk("TextLabel", {
+    Size = UDim2.new(1, 0, 0, 14), Position = UDim2.new(0, 0, 1, -26), BackgroundTransparency = 1,
+    Text = DISCORD, Font = PIXEL, TextSize = 11, TextColor3 = Color3.fromRGB(70, 110, 190), ZIndex = 5,
+}, Main)
+
+local function setStatus(text, color)
+    Status.Text = text
+    Status.TextColor3 = color or NEON
+end
+
+local Load = mk("CanvasGroup", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = BG, BorderSizePixel = 0, GroupTransparency = 1, Visible = false, ZIndex = 20 }, Main)
+local LTitle = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 30), BackgroundTransparency = 1, Text = "VERIFICANDO KEY", Font = PIXEL, TextSize = 26, TextColor3 = WHITE, ZIndex = 21 }, Load)
+mk("UIStroke", { Color = NEON, Thickness = 2, Transparency = 0.1 }, LTitle)
+local LScale = mk("UIScale", { Scale = 1 }, LTitle)
+local Dots = mk("TextLabel", { Size = UDim2.new(1, 0, 0, 20), Position = UDim2.fromOffset(0, 66), BackgroundTransparency = 1, Text = "", Font = PIXEL, TextSize = 20, TextColor3 = NEON, ZIndex = 21 }, Load)
+local LStatus = mk("TextLabel", { Size = UDim2.new(1, -40, 0, 20), Position = UDim2.fromOffset(20, 215), BackgroundTransparency = 1, Text = "", Font = PIXEL, TextSize = 14, TextColor3 = NEON, ZIndex = 21 }, Load)
+
+local spinner = {}
+for i = 1, 8 do
+    local a = (i - 1) / 8 * math.pi * 2
+    spinner[i] = mk("Frame", {
+        Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromOffset(W / 2 + math.cos(a) * 34, 135 + math.sin(a) * 34),
+        BackgroundColor3 = BLUE, BackgroundTransparency = 0.7, BorderSizePixel = 0, ZIndex = 21,
+    }, Load)
+end
+
+local SEGS = 20
+local segs = {}
+local segW = 12
+for i = 1, SEGS do
+    segs[i] = mk("Frame", {
+        Size = UDim2.fromOffset(segW, 14), Position = UDim2.fromOffset(40 + (i - 1) * (segW + 2) - 2, 184),
+        BackgroundColor3 = BLUE, BackgroundTransparency = 0.88, BorderSizePixel = 0, ZIndex = 21,
+    }, Load)
+end
+local filled = 0
+local function setProgress(n)
+    for i = filled + 1, n do
+        if segs[i] then
+            segs[i].BackgroundTransparency = 0
+            segs[i].BackgroundColor3 = NEON
+            tw(segs[i], 0.25, { BackgroundColor3 = BLUE })
+            if i % 4 == 0 then sfx("tick", 0.8, 1 + i / 40) end
+        end
+    end
+    filled = n
+end
+local function resetProgress()
+    filled = 0
+    for i = 1, SEGS do segs[i].BackgroundTransparency = 0.88; segs[i].BackgroundColor3 = BLUE end
+end
+
+-- ================================================================ animaciones continuas
+task.spawn(function()
+    while alive do
+        task.wait(1.2 + math.random() * 2.2)
+        if not alive then break end
+        for _ = 1, math.random(2, 4) do
+            Title.TextTransparency = 0.6
+            TitleStroke.Transparency = 0.7
+            task.wait(0.04 + math.random() * 0.05)
+            Title.TextTransparency = 0
+            TitleStroke.Transparency = 0.1
+            task.wait(0.04 + math.random() * 0.06)
+        end
+    end
+end)
+
+local function startAmbient()
+    TweenService:Create(Glow, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Thickness = 5, Transparency = 0.5 }):Play()
+    Scan.Position = UDim2.fromOffset(0, -4)
+    TweenService:Create(Scan, TweenInfo.new(2.6, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false), { Position = UDim2.new(0, 0, 1, 4) }):Play()
+    TweenService:Create(Grid, TweenInfo.new(2.4, Enum.EasingStyle.Linear, Enum.EasingDirection.In, -1, false), { Position = UDim2.fromOffset(0, 0) }):Play()
+    for i = 1, 14 do
+        task.spawn(function()
+            task.wait(math.random() * 3)
+            while alive do
+                local sz = math.random(2, 5)
+                local px = math.random(0, W)
+                local p = mk("Frame", {
+                    Size = UDim2.fromOffset(sz, sz), BorderSizePixel = 0, BackgroundColor3 = (math.random() > 0.5) and NEON or WHITE,
+                    BackgroundTransparency = 0.5, Position = UDim2.fromOffset(px, H + 6), ZIndex = 2,
+                }, Particles)
+                local dur = 3 + math.random() * 3
+                tw(p, dur, { Position = UDim2.fromOffset(px + math.random(-30, 30), -8), BackgroundTransparency = 1 }, Enum.EasingStyle.Linear)
+                Debris:AddItem(p, dur + 0.1)
+                task.wait(dur * 0.7)
+            end
+        end)
+    end
+    task.spawn(function()
+        local on = true
+        while alive do
+            on = not on
+            Box.PlaceholderText = on and "ENTER KEY_" or "ENTER KEY "
+            task.wait(0.5)
+        end
+    end)
+end
+
+Box.Focused:Connect(function()
+    sfx("ping", 0.5, 1.3)
+    tw(InputStroke, 0.2, { Thickness = 4 })
+    InputStroke.Color = NEON
+    tw(InputFrame, 0.2, { BackgroundColor3 = PANEL_HI })
+end)
+Box.FocusLost:Connect(function()
+    tw(InputStroke, 0.2, { Thickness = 2 })
+    InputStroke.Color = BLUE
+    tw(InputFrame, 0.2, { BackgroundColor3 = PANEL })
+end)
+local lastLen = 0
+Box:GetPropertyChangedSignal("Text"):Connect(function()
+    local n = #Box.Text
+    if n ~= lastLen then sfx("type", 0.8, 0.9 + math.random() * 0.4) end
+    lastLen = n
+end)
+
+local function shake()
+    sfx("error")
+    local base = CENTER
+    for i = 1, 8 do
+        local d = (8 - i) * 1.5
+        Root.Position = UDim2.new(0.5, (i % 2 == 0 and d or -d), 0.5, 0)
+        task.wait(0.03)
+    end
+    Root.Position = base
+end
+
+local function successPop()
+    sfx("success")
+    tw(LScale, 0.18, { Scale = 1.5 }, Enum.EasingStyle.Back)
+    task.wait(0.18)
+    tw(LScale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+    tw(Glow, 0.2, { Thickness = 8 })
+    Glow.Color = GREEN
+end
+
+-- ================================================================ entradas
+local function setRootDefaults()
+    Root.Position = CENTER
+    Root.Size = UDim2.fromOffset(W, H)
+    Root.Rotation = 0
+    RootScale.Scale = VP
+    Main.GroupTransparency = 0
+end
+
+local entrances = {}
+entrances[1] = function() Main.GroupTransparency = 1; tw(Main, 0.8, { GroupTransparency = 0 }); task.wait(0.8) end
+entrances[2] = function() Root.Position = UDim2.fromScale(-0.4, 0.5); tw(Root, 0.7, { Position = CENTER }, Enum.EasingStyle.Quint); task.wait(0.7) end
+entrances[3] = function() Root.Position = UDim2.fromScale(1.4, 0.5); tw(Root, 0.7, { Position = CENTER }, Enum.EasingStyle.Quint); task.wait(0.7) end
+entrances[4] = function() Root.Position = UDim2.fromScale(0.5, -0.5); tw(Root, 0.9, { Position = CENTER }, Enum.EasingStyle.Bounce); task.wait(0.9) end
+entrances[5] = function() Root.Position = UDim2.fromScale(0.5, 1.5); tw(Root, 0.7, { Position = CENTER }, Enum.EasingStyle.Back); task.wait(0.7) end
+entrances[6] = function() RootScale.Scale = 0; tw(RootScale, 0.55, { Scale = VP }, Enum.EasingStyle.Back); task.wait(0.55) end
+entrances[7] = function()
+    RootScale.Scale = VP * 0.2; Main.GroupTransparency = 0.8
+    tw(Main, 0.3, { GroupTransparency = 0 }); tw(RootScale, 1.0, { Scale = VP }, Enum.EasingStyle.Elastic); task.wait(1.0)
+end
+entrances[8] = function()
+    RootScale.Scale = 0; Root.Rotation = -360
+    tw(RootScale, 0.8, { Scale = VP }, Enum.EasingStyle.Quint); tw(Root, 0.8, { Rotation = 0 }, Enum.EasingStyle.Quint); task.wait(0.8)
+end
+entrances[9] = function() Root.Size = UDim2.fromOffset(W, 4); Main.GroupTransparency = 0; task.wait(0.15); tw(Root, 0.6, { Size = UDim2.fromOffset(W, H) }, Enum.EasingStyle.Quint); task.wait(0.6) end
+entrances[10] = function()
+    Main.GroupTransparency = 0.5
+    for i = 1, 14 do
+        Root.Position = UDim2.new(0.5, math.random(-18, 18), 0.5, math.random(-6, 6))
+        Main.GroupTransparency = (i % 3 == 0) and 0.7 or 0.1
+        Glow.Color = (i % 2 == 0) and WHITE or NEON
+        if i % 4 == 0 then sfx("glitch", 0.7, 0.8 + math.random() * 0.6) end
+        task.wait(0.04)
+    end
+    Root.Position = CENTER; Main.GroupTransparency = 0; Glow.Color = NEON
+end
+
+local function typeTitle(text)
+    for i = 1, #text do
+        Title.Text = string.sub(text, 1, i) .. ((i < #text) and "_" or "")
+        sfx("type", 0.9, 0.8 + i / 30)
+        task.wait(0.07)
+    end
+    Title.Text = text
+end
+
+local function closeUI(callback)
+    alive = false
+    stopHum()
+    local snd = SoundIds.close and mk("Sound", { SoundId = SoundIds.close, Volume = VOLUME }, Gui)
+    if snd then pcall(function() snd:Play() end) end
+    tw(Main, 0.5, { GroupTransparency = 1 })
+    tw(RootScale, 0.5, { Scale = 0.1 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+    tw(Backdrop, 0.5, { BackgroundTransparency = 1 })
+    task.wait(0.55)
+    pcall(function() Gui:Destroy() end)
+    if callback then callback() end
+end
+
+genv.GGKeySystem = { Destroy = function() alive = false; pcall(function() Gui:Destroy() end) end }
+
+-- ================================================================ flujo de verificacion
+local busy = false
+local STATUS_LINES = { "VERIFICANDO FORMATO", "COMPROBANDO KEY", "VALIDANDO ACCESO" }
+
+local function showLoad()
+    Load.Visible = true
+    Load.GroupTransparency = 1
+    tw(Load, 0.35, { GroupTransparency = 0 })
+    sfx("open")
+    sfx("scan", 0.7)
+    resetProgress()
+end
+
+local function verify(key)
+    if busy then return end
+    busy = true
+    showLoad()
+
+    local isValid = (key == VALID_KEY)
+    local t0 = os.clock()
+    local step, lastLine = 0, 0
+    while (os.clock() - t0) < MIN_LOAD_TIME do
+        local el = os.clock() - t0
+        step = step + 1
+        for i = 1, 8 do
+            local d = (step - i) % 8
+            spinner[i].BackgroundTransparency = (d == 0) and 0 or (d == 1 and 0.3 or (d == 2 and 0.55 or 0.8))
+            spinner[i].BackgroundColor3 = (d == 0) and WHITE or BLUE
+        end
+        Dots.Text = string.rep(".", step % 4)
+        local li = math.floor(el / (MIN_LOAD_TIME / #STATUS_LINES)) + 1
+        if li > #STATUS_LINES then li = #STATUS_LINES end
+        if li ~= lastLine then
+            lastLine = li
+            LStatus.Text = STATUS_LINES[li]
+            sfx("confirm", 0.35, 1 + li * 0.1)
+        end
+        setProgress(math.floor(math.min(el / MIN_LOAD_TIME, 1) * SEGS))
+        task.wait(0.09)
+    end
+    setProgress(SEGS)
+
+    if isValid then
+        LStatus.Text = "KEY VALIDA"
+        LStatus.TextColor3 = GREEN
+        LTitle.Text = "ACCESO CONCEDIDO"
+        for i = 1, SEGS do segs[i].BackgroundColor3 = GREEN end
+        successPop()
+        safe(function()
+            if writefile then
+                if isfolder and not isfolder(FOLDER) then makefolder(FOLDER) end
+                writefile(KEY_FILE, key)
+            end
+        end)
+        task.wait(0.9)
+        closeUI(runHubSource)
+        return
+    end
+
+    -- key incorrecta: copiar discord al portapapeles + kick
+    LStatus.Text = "KEY INCORRECTA - COPIANDO DISCORD"
+    LStatus.TextColor3 = RED
+    LTitle.Text = "ACCESO DENEGADO"
+    Glow.Color = RED
+    for i = 1, SEGS do segs[i].BackgroundColor3 = RED; segs[i].BackgroundTransparency = 0 end
+    copyDiscord()
+    sfx("deny")
+    task.wait(0.4)
+    sfx("warn")
+    task.wait(0.8)
+    sfx("kick")
+    task.wait(0.9)
+    safe(function() if delfile and isfile and isfile(KEY_FILE) then delfile(KEY_FILE) end end)
+    alive = false
+    stopHum()
+    LocalPlayer:Kick("\n[GG HUB]\nKey incorrecta. Discord copiado al portapapeles:\n" .. DISCORD)
+end
+
+-- ================================================================ botones
+makeButton("GET KEY", UDim2.fromOffset(40, 150), function()
+    if copyDiscord() then
+        sfx("copy")
+        setStatus("COPIADO: " .. DISCORD, GREEN)
+    else
+        sfx("deny")
+        setStatus("DISCORD: " .. DISCORD, RED)
+    end
+end)
+
+makeButton("REDEEM KEY", UDim2.fromOffset(196, 150), function()
+    if busy then return end
+    local key = string.gsub(Box.Text, "%s+", "")
+    if key == "" then
+        setStatus("ESCRIBE TU KEY PRIMERO", RED)
+        sfx("deny")
+        shake()
+        return
+    end
+    setStatus("", NEON)
+    verify(key)
+end)
+
+-- ================================================================ arranque
+local function main()
+    Backdrop.BackgroundTransparency = 1
+    tw(Backdrop, 0.6, { BackgroundTransparency = 0.35 })
+    setRootDefaults()
+    Root.Visible = false
+    sfx("boot")
+    task.wait(0.15)
+    Root.Visible = true
+    sfx("swoosh")
+    local pick = math.random(1, #entrances)
+    local ok, e = pcall(entrances[pick])
+    if not ok then warn("[KeySystem] entrada fallo: " .. tostring(e)) end
+    setRootDefaults()
+    startAmbient()
+    startHum()
+    task.spawn(function()
+        typeTitle("KEY - SYSTEM")
+        tw(Sub, 0.6, { TextTransparency = 0 })
+    end)
+    setStatus("OBTEN TU KEY EN DISCORD", NEON)
+
+    local saved = safe(function()
+        if isfile and isfile(KEY_FILE) then return readfile(KEY_FILE) end
+    end)
+    if saved then
+        saved = string.gsub(saved, "%s+", "")
+        if saved ~= "" then
+            Box.Text = saved
+            task.wait(1.0)
+            verify(saved)
+        end
+    end
+end
+
+task.spawn(function()
+    local ok, e = pcall(main)
+    if not ok then warn("[KeySystem] error: " .. tostring(e)) end
+end)
